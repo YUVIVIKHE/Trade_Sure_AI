@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+.venv/
+node_modules/
+dist/
+.data/
+.devdata/
+tessdata/
+test-results/
+e2e-results/
+playwright-report/
+__pycache__/
+.pytest_cache/
+.coverage
+backups/
+.DS_Store

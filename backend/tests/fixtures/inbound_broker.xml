@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SAMPLE TEST DATA - NOT A REAL TRADE -->
+<trades direction="inbound">
+  <trade>
+    <trade_ref>TRD001</trade_ref>
+    <trade_date>2026-12-23</trade_date>
+    <settlement_date>2026-12-24</settlement_date>
+    <side>BUY</side>
+    <stock>Infosys</stock>
+    <isin>INE009A01021</isin>
+    <quantity>500</quantity>
+    <price>1600.00</price>
+    <currency>INR</currency>
+    <trade_value>800000.00</trade_value>
+    <counterparty>Sample Broker Alpha</counterparty>
+  </trade>
+  <trade>
+    <trade_ref>TRD002</trade_ref>
+    <trade_date>2026-12-23</trade_date>
+    <settlement_date>2026-12-24</settlement_date>
+    <side>BUY</side>
+    <stock>Reliance Industries</stock>
+    <isin>INE002A01018</isin>
+    <quantity>1000</quantity>
+    <price>1505.00</price>
+    <currency>INR</currency>
+    <trade_value>1505000.00</trade_value>
+    <counterparty>Sample Broker Alpha</counterparty>
+  </trade>
+  <trade>
+    <trade_ref>TRD003</trade_ref>
+    <trade_date>2026-12-23</trade_date>
+    <settlement_date>2026-12-24</settlement_date>
+    <side>SELL</side>
+    <stock>TCS</stock>
+    <isin>INE467B01029</isin>
+    <quantity>250</quantity>
+    <price>3200.00</price>
+    <currency>INR</currency>
+    <trade_value>800000.00</trade_value>
+    <counterparty>Sample Broker Alpha</counterparty>
+  </trade>
+  <trade>
+    <trade_ref>TRD004</trade_ref>
+    <trade_date>2026-12-23</trade_date>
+    <settlement_date>2026-12-28</settlement_date>
+    <side>BUY</side>
+    <stock>HDFC Bank</stock>
+    <isin>INE040A01034</isin>
+    <quantity>800</quantity>
+    <price>990.00</price>
+    <currency>INR</currency>
+    <trade_value>792000.00</trade_value>
+    <counterparty>Sample Broker Alpha</counterparty>
+  </trade>
+  <trade>
+    <trade_ref>TRD005</trade_ref>
+    <trade_date>2026-12-23</trade_date>
+    <settlement_date>2026-12-24</settlement_date>
+    <side>SELL</side>
+    <stock>ICICI Bank</stock>
+    <isin>INE090A01021</isin>
+    <quantity>600</quantity>
+    <price>1350.00</price>
+    <currency>INR</currency>
+    <trade_value>810000.00</trade_value>
+    <counterparty>Sample Broker Alpha</counterparty>
+  </trade>
+  <trade>
+    <trade_ref>TRD006</trade_ref>
+    <trade_date>2026-12-23</trade_date>
+    <settlement_date>2026-12-24</settlement_date>
+    <side>SELL</side>
+    <stock>Axis Bank</stock>
+    <isin>INE238A01034</isin>
+    <quantity>1500</quantity>
+    <price>970.00</price>
+    <currency>INR</currency>
+    <trade_value>1455000.00</trade_value>
+    <counterparty>Sample Broker Alpha</counterparty>
+  </trade>
+  <trade>
+    <trade_ref>TRD007</trade_ref>
+    <trade_date>2026-12-23</trade_date>
+    <settlement_date>2026-12-24</settlement_date>
+    <side>BUY</side>
+    <stock>ITC</stock>
+    <isin>INE154A01025</isin>
+    <quantity>2000</quantity>
+    <price>400.004</price>
+    <currency>INR</currency>
+    <trade_value>800008.00</trade_value>
+    <counterparty>Sample Broker Alpha</counterparty>
+  </trade>
+  <trade>
+    <trade_ref>TRD008</trade_ref>
+    <trade_date>2026-12-23</trade_date>
+    <settlement_date>2026-12-24</settlement_date>
+    <side>BUY</side>
+    <stock>Bharti Airtel</stock>
+    <isin>INE397D01024</isin>
+    <quantity>330</quantity>
+    <price>2110.00</price>
+    <currency>INR</currency>
+    <trade_value>696300.00</trade_value>
+    <counterparty>Sample Broker Alpha</counterparty>
+  </trade>
+  <trade>
+    <trade_ref>TRD009</trade_ref>
+    <trade_date>2026-12-23</trade_date>
+    <settlement_date>2026-12-24</settlement_date>
+    <side>SELL</side>
+    <stock>Wipro</stock>
+    <isin>INE075A01022</isin>
+    <quantity>1200</quantity>
+    <price>260.00</price>
+    <currency>INR</currency>
+    <trade_value>312000.00</trade_value>
+    <counterparty>Sample Broker Alpha</counterparty>
+  </trade>
+  <trade>
+    <trade_ref>TRD009</trade_ref>
+    <trade_date>2026-12-23</trade_date>
+    <settlement_date>2026-12-24</settlement_date>
+    <side>SELL</side>
+    <stock>Wipro</stock>
+    <isin>INE075A01022</isin>
+    <quantity>1200</quantity>
+    <price>260.00</price>
+    <currency>INR</currency>
+    <trade_value>312000.00</trade_value>
+    <counterparty>Sample Broker Alpha</counterparty>
+  </trade>
+  <trade>
+    <trade_ref>TRD010</trade_ref>
+    <trade_date>2026-12-23</trade_date>
+    <settlement_date>2026-12-24</settlement_date>
+    <side>BUY</side>
+    <stock>Axis Bank</stock>
+    <isin>INE238A01034</isin>
+    <quantity>400</quantity>
+    <price>1225.00</price>
+    <currency>USD</currency>
+    <trade_value>490000.00</trade_value>
+    <counterparty>Sample Broker Alpha</counterparty>
+  </trade>
+  <trade>
+    <trade_ref>TRD012</trade_ref>
+    <trade_date>2026-12-23</trade_date>
+    <settlement_date>2026-12-24</settlement_date>
+    <side>BUY</side>
+    <stock>Maruti Suzuki</stock>
+    <isin>INE585B01010</isin>
+    <quantity>50</quantity>
+    <price>16000.00</price>
+    <currency>INR</currency>
+    <trade_value>800000.00</trade_value>
+    <counterparty>Sample Broker Alpha</counterparty>
+  </trade>
+</trades>

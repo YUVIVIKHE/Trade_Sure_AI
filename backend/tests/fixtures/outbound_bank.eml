@@ -1,0 +1,148 @@
+From: ops@bank.example
+To: confirm@broker.example
+Subject: [SAMPLE] Trade confirmation - 23 Dec 2026 - 11 trades
+Date: Wed, 23 Dec 2026 18:00:00 +0530
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+MIME-Version: 1.0
+
+SAMPLE TEST DATA - NOT A REAL TRADE
+
+Hello,
+
+Please find the trade details below.
+
+Trade Ref: TRD001
+Trade Date: 2026-12-23
+Settlement Date: 2026-12-24
+Side: BUY
+Stock: Infosys
+ISIN: INE009A01021
+Quantity: 500
+Price: 1600.00
+Currency: INR
+Trade Value: 800000.00
+Counterparty: Sample Broker Alpha
+
+Trade Ref: TRD002
+Trade Date: 2026-12-23
+Settlement Date: 2026-12-24
+Side: BUY
+Stock: Reliance Industries
+ISIN: INE002A01018
+Quantity: 1000
+Price: 1500.00
+Currency: INR
+Trade Value: 1500000.00
+Counterparty: Sample Broker Alpha
+
+Trade Ref: TRD003
+Trade Date: 2026-12-23
+Settlement Date: 2026-12-24
+Side: SELL
+Stock: TCS
+ISIN: INE467B01029
+Quantity: 200
+Price: 3200.00
+Currency: INR
+Trade Value: 640000.00
+Counterparty: Sample Broker Alpha
+
+Trade Ref: TRD004
+Trade Date: 2026-12-23
+Settlement Date: 2026-12-24
+Side: BUY
+Stock: HDFC Bank
+ISIN: INE040A01034
+Quantity: 800
+Price: 990.00
+Currency: INR
+Trade Value: 792000.00
+Counterparty: Sample Broker Alpha
+
+Trade Ref: TRD005
+Trade Date: 2026-12-23
+Settlement Date: 2026-12-24
+Side: BUY
+Stock: ICICI Bank
+ISIN: INE090A01021
+Quantity: 600
+Price: 1350.00
+Currency: INR
+Trade Value: 810000.00
+Counterparty: Sample Broker Alpha
+
+Trade Ref: TRD006
+Trade Date: 2026-12-23
+Settlement Date: 2026-12-24
+Side: SELL
+Stock: State Bank of India
+ISIN: INE062A01020
+Quantity: 1500
+Price: 970.00
+Currency: INR
+Trade Value: 1455000.00
+Counterparty: Sample Broker Alpha
+
+Trade Ref: TRD007
+Trade Date: 2026-12-23
+Settlement Date: 2026-12-24
+Side: BUY
+Stock: ITC
+ISIN: INE154A01025
+Quantity: 2000
+Price: 400.00
+Currency: INR
+Trade Value: 800000.00
+Counterparty: Sample Broker Alpha
+
+Trade Ref: TRD008
+Trade Date: 2026-12-23
+Settlement Date: 2026-12-24
+Side: BUY
+Stock: Bharti Airtel
+ISIN: INE397D01024
+Quantity: 300
+Price: 2100.00
+Currency: INR
+Trade Value: 630000.00
+Counterparty: Sample Broker Alpha
+
+Trade Ref: TRD009
+Trade Date: 2026-12-23
+Settlement Date: 2026-12-24
+Side: SELL
+Stock: Wipro
+ISIN: INE075A01022
+Quantity: 1200
+Price: 260.00
+Currency: INR
+Trade Value: 312000.00
+Counterparty: Sample Broker Alpha
+
+Trade Ref: TRD010
+Trade Date: 2026-12-23
+Settlement Date: 2026-12-24
+Side: BUY
+Stock: Axis Bank
+ISIN: INE238A01034
+Quantity: 400
+Price: 1225.00
+Currency: INR
+Trade Value: 490000.00
+Counterparty: Sample Broker Alpha
+
+Trade Ref: TRD011
+Trade Date: 2026-12-23
+Settlement Date: 2026-12-24
+Side: BUY
+Stock: Larsen and Toubro
+ISIN: INE018A01030
+Quantity: 100
+Price: 4000.00
+Currency: INR
+Trade Value: 400000.00
+Counterparty: Sample Broker Alpha
+
+Regards,
+Operations
