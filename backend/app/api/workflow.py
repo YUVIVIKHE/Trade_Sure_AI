@@ -1,16 +1,17 @@
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Header, Response, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..core.db import get_db
 from ..core.errors import invalid, not_found
-from ..models import (AiAnalysis, Approval, Attachment, Case, CaseEvent, EmailDraft, Result,
+from ..models import (AiAnalysis, AgentExecution, Approval, Attachment, Case, CaseEvent, EmailDraft, InvestigationRun, Result,
                       Ticket, User, uid)
-from ..schemas import (ApprovalCreate, Assign, CaseRef, CaseUpdate, Decision, EmailGenerate,
+from ..schemas import (AmendmentCreate, ApprovalCreate, Assign, CaseRef, CaseUpdate, Decision, EmailGenerate,
                        EmailUpdate, Resolve, SendConfirm, TicketCreate, TicketUpdate)
 from ..services import ai, audit, emails, workflow
+from ..services import agent_investigation
 from ..services.documents import safe_filename
 from ..services.storage import storage
 from .deps import Page, require
@@ -63,7 +64,11 @@ def exception(case_id: str, user=Depends(read), db: Session = Depends(get_db)):
         "tickets": [row(t) for t in children(Ticket, Ticket.created_at)],
         "emails": [row(e) for e in children(EmailDraft, EmailDraft.updated_at.desc())],
         "approvals": [_approval(a, people) for a in children(Approval, Approval.requested_at.desc())],
+        "amendments": [row(a) for a in children(workflow.Amendment, workflow.Amendment.created_at)],
+        "reverification": case.reverification,
         "analyses": [row(a) for a in children(AiAnalysis, AiAnalysis.created_at.desc())],
+        "investigations": [agent_investigation.serialize_run(db, run) for run in
+                           children(InvestigationRun, InvestigationRun.created_at.desc())],
         "ai_available": ai.available(),
     }
 
@@ -111,6 +116,18 @@ def approvals(status: str | None = None, page: Page = Depends(), user=Depends(re
 def request_approval(body: ApprovalCreate, user=Depends(require("approvals:request")),
                      db: Session = Depends(get_db)):
     return row(workflow.request_approval(db, user, body.case_id, body.kind, body.payload, body.reason))
+
+
+@router.post("/exceptions/{case_id}/amendments", status_code=201)
+def link_amendment(case_id: str, body: AmendmentCreate,
+                   user=Depends(require("documents:write")), db: Session = Depends(get_db)):
+    return row(workflow.link_amendment(db, user, case_id, body.document_id,
+                                       body.source_trade_id, body.reason))
+
+
+@router.post("/exceptions/{case_id}/reverify")
+def reverify(case_id: str, user=Depends(require("recon:run")), db: Session = Depends(get_db)):
+    return row(workflow.reverify(db, user, case_id))
 
 
 @router.post("/approvals/{approval_id}/approve")
@@ -245,8 +262,36 @@ def send_email(draft_id: str, body: SendConfirm, user=Depends(require("emails:se
 
 
 @router.post("/ai/investigate", status_code=201)
-def investigate(body: CaseRef, user=Depends(require("ai:use")), db: Session = Depends(get_db)):
-    return row(ai.investigate(db, user, body.case_id))
+def investigate(body: CaseRef, idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+                user=Depends(require("ai:use")), db: Session = Depends(get_db)):
+    return row(ai.investigate(db, user, body.case_id, idempotency_key))
+
+
+@router.get("/ai/investigations/{run_id}")
+def get_investigation(run_id: str, user=Depends(read), db: Session = Depends(get_db)):
+    run = db.get(InvestigationRun, run_id)
+    if not run:
+        raise not_found("Investigation")
+    return agent_investigation.serialize_run(db, run)
+
+
+@router.post("/ai/investigations/{run_id}/cancel")
+def cancel_investigation(run_id: str, user=Depends(require("ai:use")), db: Session = Depends(get_db)):
+    run = db.get(InvestigationRun, run_id)
+    if not run:
+        raise not_found("Investigation")
+    return agent_investigation.serialize_run(db, agent_investigation.cancel_run(db, run, user))
+
+
+@router.post("/ai/investigations/{run_id}/retry", status_code=201)
+def retry_investigation(run_id: str, user=Depends(require("ai:use")), db: Session = Depends(get_db)):
+    previous = db.get(InvestigationRun, run_id)
+    if not previous:
+        raise not_found("Investigation")
+    if previous.status != "FAILED":
+        raise invalid("Only a failed investigation can be retried")
+    run, _ = agent_investigation.run_investigation(db, user, previous.case_id)
+    return agent_investigation.serialize_run(db, run)
 
 
 @router.post("/ai/explain")

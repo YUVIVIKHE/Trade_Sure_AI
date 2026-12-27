@@ -1,6 +1,10 @@
 """Scanned page -> table cells. OpenCV cleans up and finds the grid, Tesseract reads cells."""
 import os
 import re
+import csv
+import io
+import subprocess
+import tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -15,8 +19,23 @@ from .types import ExtractionError
 CLOSED_WORDS = {"BUY", "SELL", "INR", "USD", "EUR", "GBP"}
 AGREEMENT_NEEDED = 0.75
 ISIN = re.compile(r"[A-Z]{2}[A-Z0-9]{9}\d")
+# The command may be an executable on PATH or a local installation selected by the operator.
+# TESSDATA_PREFIX is inherited by Tesseract; TESSDATA_BEST_DIR selects the cross-check model.
+pytesseract.pytesseract.tesseract_cmd = os.environ.get("TESSERACT_CMD") or "tesseract"
+_configured_best_dir = ""
 # one thread per Tesseract process; cells are already read in parallel
 os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+
+
+def configure(executable: str = "", data_dir: str = "", best_dir: str = "") -> None:
+    """Apply validated app/.env settings at API/worker startup; standalone reads also use env."""
+    global _configured_best_dir
+    if executable:
+        pytesseract.pytesseract.tesseract_cmd = executable
+    if data_dir:
+        os.environ["TESSDATA_PREFIX"] = data_dir
+    if best_dir:
+        _configured_best_dir = best_dir
 
 
 def _gray(image: np.ndarray) -> np.ndarray:
@@ -117,13 +136,42 @@ def _settle_zero_vs_o(text: str, glyphs: list) -> str:
     return "".join(c if c.isspace() else next(fixed) for c in text)
 
 
-def _engines() -> list[tuple[str, float]]:
-    """(tessdata option, zoom) for each independent reading of a cell."""
-    best = os.environ.get("TESSDATA_BEST_DIR") or str(Path(__file__).parents[2] / "tessdata")
+def _engines() -> list[tuple[str | None, float]]:
+    """(language-data directory, zoom) for each independent reading of a cell."""
+    best = (os.environ.get("TESSDATA_BEST_DIR") or _configured_best_dir
+            or str(Path(__file__).parents[2] / "tessdata"))
     if (Path(best) / "eng.traineddata").is_file():
-        accurate = f'--tessdata-dir "{best}"'
-        return [("", 1), (accurate, 1), (accurate, 2), (accurate, 3)]
-    return [("", 1), ("", 1.5), ("", 2), ("", 3)]
+        return [(None, 1), (best, 1), (best, 2), (best, 3)]
+    return [(None, 1), (None, 1.5), (None, 2), (None, 3)]
+
+
+def _cell_data(image: np.ndarray, data_dir: str | None) -> dict:
+    # pytesseract 0.3.13 retains literal quotes when splitting configuration on Windows.
+    # Passing the directory as an argv entry avoids that bug, including paths with spaces.
+    if os.name != "nt" or data_dir is None:
+        option = f'--tessdata-dir "{data_dir}"' if data_dir else ""
+        return pytesseract.image_to_data(image, config=f"--psm 7 {option}",
+                                        output_type=pytesseract.Output.DICT)
+    from PIL import Image
+
+    with tempfile.TemporaryDirectory(prefix="tradesure-ocr-") as folder:
+        filename = Path(folder) / "cell.png"
+        Image.fromarray(image).save(filename)
+        try:
+            result = subprocess.run(
+                [pytesseract.pytesseract.tesseract_cmd, str(filename), "stdout", "--psm", "7",
+                 "--tessdata-dir", data_dir, "-c", "tessedit_create_tsv=1"], capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=60,
+                creationflags=subprocess.CREATE_NO_WINDOW)
+        except FileNotFoundError as exc:
+            raise pytesseract.TesseractNotFoundError() from exc
+    if result.returncode:
+        raise pytesseract.TesseractError(result.returncode, result.stderr)
+    reader = csv.DictReader(io.StringIO(result.stdout), delimiter="\t")
+    if not reader.fieldnames or not {"text", "conf"} <= set(reader.fieldnames):
+        raise pytesseract.TesseractError(1, "OCR returned no valid TSV confidence data")
+    rows = list(reader)
+    return {"text": [r["text"] for r in rows], "conf": [float(r["conf"]) for r in rows]}
 
 
 def vote(readings: list[tuple[str, float, bool]]) -> tuple[str, float]:
@@ -169,11 +217,10 @@ def _read_cell(gray: np.ndarray, box: tuple) -> tuple[str, float | None]:
     glyphs = _glyph_boxes(cv2.threshold(large, 0, 255,
                                         cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)[1])
     readings = []
-    for option, zoom in _engines():
+    for data_dir, zoom in _engines():
         image = cv2.resize(crop, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_CUBIC)
         image = cv2.copyMakeBorder(image, 10, 10, 10, 10, cv2.BORDER_CONSTANT, value=255)
-        data = pytesseract.image_to_data(image, config=f"--psm 7 {option}",
-                                         output_type=pytesseract.Output.DICT)
+        data = _cell_data(image, data_dir)
         words = [(t, float(c)) for t, c in zip(data["text"], data["conf"]) if t.strip()]
         text = " ".join(t for t, _ in words)
         matched = sum(len(t) for t, _ in words) == len(glyphs)
@@ -225,8 +272,8 @@ def _borderless_rows(gray: np.ndarray):
 
 def read_page(image: np.ndarray):
     """Returns (rows of cell text, rows of confidence, page heading text)."""
-    gray = preprocess(image)
     try:
+        gray = preprocess(image)
         grid = _grid_cells(gray)
         if len(grid) >= 2:
             with ThreadPoolExecutor(max_workers=8) as pool:
@@ -240,4 +287,6 @@ def read_page(image: np.ndarray):
         text = pytesseract.image_to_string(heading) if heading.shape[0] > 20 else ""
     except pytesseract.TesseractNotFoundError as exc:
         raise ExtractionError("OCR engine (Tesseract) is not installed on the server") from exc
+    except pytesseract.TesseractError as exc:
+        raise ExtractionError("OCR failed; check the engine and language-data configuration") from exc
     return rows, confs, text

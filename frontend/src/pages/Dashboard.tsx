@@ -13,6 +13,7 @@ import type { CaseRow } from './Workflow'
 type Report = {
   batch: Batch | null
   summary: Summary | null
+  workflow_counts: Record<string, number>
   insights: {
     fields: { field: string; count: number }[]
     top_exposures: { id: string; trade_ref: string; stock: string | null; status: string; exposure: string; exposure_currency: string }[]
@@ -20,6 +21,7 @@ type Report = {
   trend: { name: string; MATCHED: number; exceptions: number }[]
 }
 type Activity = { uploads: Doc[]; approvals_pending: number; activity: { id: number; action: string; user_email: string | null; at: string }[] }
+type WorkQueue = { role: string; metrics: Record<string, number> }
 
 const STATUSES: [keyof Summary['counts'], string, LucideIcon][] = [
   ['MATCHED', '#059669', CheckCircle2], ['MISMATCH', '#dc2626', XCircle], ['DUPLICATE', '#7c3aed', Copy],
@@ -34,6 +36,7 @@ export default function Dashboard() {
   const { user, can } = useAuth()
   const report = useQuery({ queryKey: ['summary'], queryFn: () => get<Report>('/reports/summary') })
   const extra = useQuery({ queryKey: ['activity'], queryFn: () => get<Activity>('/dashboard/activity') })
+  const queue = useQuery({ queryKey: ['work-queue', user?.active_role], queryFn: () => get<WorkQueue>('/dashboard/work-queue') })
   const recent = useQuery({ queryKey: ['exceptions', 'recent', report.data?.batch?.id], enabled: can('exceptions:read') && !!report.data?.batch, queryFn: () => get<Page<CaseRow>>('/exceptions', { page_size: 6, batch_id: report.data!.batch!.id }) })
 
   const batch = report.data?.batch
@@ -55,6 +58,11 @@ export default function Dashboard() {
       </PageTitle>
 
       <State loading={report.isLoading} error={report.error} retry={report.refetch}>
+        <Card className="mb-4" title={`${words(user?.active_role ?? 'Workspace')} work queue`}>
+          <State loading={queue.isLoading} error={queue.error} retry={queue.refetch} empty={!Object.keys(queue.data?.metrics ?? {}).length && 'No operational work is currently queued.'}>
+            <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">{Object.entries(queue.data?.metrics ?? {}).map(([name, value]) => <div key={name} className="rounded-lg bg-slate-50 p-3"><dt className="text-xs leading-relaxed text-slate-500">{words(name)}</dt><dd className="num mt-1 text-xl font-semibold text-navy-900">{value}</dd></div>)}</dl>
+          </State>
+        </Card>
         {!s && (
           <section className="mb-6 rounded-xl bg-gradient-to-r from-navy-900 to-navy-700 p-6 text-white shadow-sm">
             <h2 className="text-lg font-semibold">No reconciliation yet</h2>
@@ -81,6 +89,12 @@ export default function Dashboard() {
 
         {s && (
           <>
+            <Card title="Current exception lifecycle">
+              <p className="mb-3 text-xs text-slate-500">The batch charts below remain immutable source results. These counts show each exception’s current approval and reverification state.</p>
+              <div className="flex flex-wrap gap-2">{Object.entries(report.data?.workflow_counts ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([status, count]) => (
+                <span key={status} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm"><Badge value={status} /><span className="num font-semibold">{count}</span></span>
+              ))}</div>
+            </Card>
             <ul className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
               {statuses.map(({ key, name, value, fill, icon: Icon }) => (
                 <li key={key} className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">

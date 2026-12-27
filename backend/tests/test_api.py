@@ -56,7 +56,9 @@ def test_full_lifecycle(sign_in, http):
     assert detail["result"]["bank_snapshot"]["source_file"] == "outbound_bank.xlsx"
     assert detail["ai_available"] is False
     assert ops.post("/ai/explain", json={"case_id": case["id"]}).json()["source"] == "rules"
-    assert ops.post("/ai/investigate", json={"case_id": case["id"]}).json()["error"]["code"] == "AI_NOT_CONFIGURED"
+    local = ops.post("/ai/investigate", json={"case_id": case["id"]})
+    assert local.status_code == 201 and local.json()["model"] == "local-rules/seven-agent-v1"
+    assert local.json()["output"]["execution_mode"] == "LOCAL_RULES"
     me = ops.get("/auth/me").json()
     assert ops.post(f"/exceptions/{case['id']}/assign", json={"assignee_id": me["id"]}).status_code == 200
     ticket = ops.post("/tickets", json={"case_id": case["id"]}).json()
@@ -101,13 +103,15 @@ def test_full_lifecycle(sign_in, http):
         "inbound_document_ids": batch["inbound_document_ids"],
         "outbound_document_ids": batch["outbound_document_ids"]}).json()
     assert second["summary"]["counts"]["MATCHED"] == 4
+    # A manual later batch does not retroactively reverify or close the old case.
     assert ops.patch(f"/tickets/{ticket['id']}", json={"status": "CLOSED",
-                     "resolution_notes": "Amended"}).status_code == 200
+                     "resolution_notes": "Amended"}).status_code == 409
+    assert ops.get(f"/exceptions/{case['id']}").json()["status"] == "REVERIFICATION_PENDING"
 
     # low priority may be resolved directly
     duplicate = exception_for(ops, "TRD009", "DUPLICATE")
     assert ops.post(f"/exceptions/{duplicate['id']}/resolve",
-                    json={"notes": "Second copy ignored"}).json()["status"] == "RESOLVED"
+                    json={"notes": "Second copy ignored"}).json()["status"] == "ACCEPTED_UNRESOLVED"
 
     # reports
     export = ops.get("/reports/export", params={"batch_id": batch["id"], "format": "xlsx"})
@@ -117,7 +121,8 @@ def test_full_lifecycle(sign_in, http):
     assert got == [list(r) for r in expected.iter_rows(values_only=True) if r[0]]
     table = list(csv.reader(io.StringIO(ops.get("/reports/export", params={
         "batch_id": batch["id"], "format": "csv", "exceptions_only": True}).content.decode("utf-8-sig"))))
-    assert len(table) == 11 and len(table[0]) == 14
+    assert len(table) == 11 and len(table[0]) == 17
+    assert table[0][-3:] == ["Workflow Status", "Latest Verified Exposure", "Latest Verification"]
     assert ops.get("/reports/export", params={"format": "pdf"}).content.startswith(b"%PDF")
     report = auditor.get("/reports/summary").json()
     assert report["summary"]["total_results"] == 13
@@ -263,29 +268,23 @@ def test_ai_output_is_checked(sign_in, monkeypatch):
     reconcile(admin)
     admin.post("/knowledge", data={"title": "Quantity SOP", "category": "SOP"},
                files={"file": ("sop.txt", b"For a quantity mismatch check the order slip.")})
-    seen = {}
-
-    def fake(data):
-        seen.update(data)
-        return ai.Investigation(
-            issue_summary="Quantity differs by 50", detailed_explanation="200 versus 250. Also 9999.",
-            verified_facts=[], root_cause_hypotheses=["Partial fill"], risk_implications="r",
-            investigation_steps=["Check"], recommended_action="Verify",
-            broker_clarification_request="Please confirm quantity.",
-            evidence_fields=["quantity", "made_up"],
-            source_ids_used=[seen["policy_excerpts"][0]["source_id"], "invented"])
-
-    monkeypatch.setattr(ai, "available", lambda: True)
-    monkeypatch.setattr(ai, "call_model", fake)
     case = exception_for(admin, "TRD003")
-    out = admin.post("/ai/investigate", json={"case_id": case["id"]}).json()["output"]
-    assert out["evidence_fields"] == ["quantity"] and len(out["source_ids_used"]) == 1
-    assert out["unverified_numbers"] == ["9999"]
+    response = admin.post("/ai/investigate", json={"case_id": case["id"]})
+    assert response.status_code == 201
+    out = response.json()["output"]
+    assert out["execution_mode"] == "LOCAL_RULES"
+    assert set(out["agents"]) == {"document_analysis", "trade_matching", "discrepancy_analysis",
+                                  "settlement_validation", "risk_assessment", "evidence_retrieval",
+                                  "resolution_recommendation"}
+    assert out["agents"]["discrepancy_analysis"]["values"]["exposure"] == "160000.0000000000"
     body = admin.post("/ai/generate-email", json={"case_id": case["id"], "use_ai": True}).json()["body"]
-    assert body == "Please confirm quantity."
-    monkeypatch.setattr(ai, "call_model", lambda data: (_ for _ in ()).throw(TimeoutError()))
-    failed = admin.post("/ai/investigate", json={"case_id": case["id"]})
-    assert failed.status_code == 502 and failed.json()["error"]["code"] == "AI_UNAVAILABLE"
+    # A local investigation without an independently approved policy must
+    # abstain instead of inventing a corrective action.
+    assert "insufficient approved policy evidence" in body.lower()
+    assert "human review" in body.lower()
+    monkeypatch.setattr(ai, "call_model", lambda data: (_ for _ in ()).throw(AssertionError("provider called")))
+    repeated = admin.post("/ai/investigate", json={"case_id": case["id"]})
+    assert repeated.status_code == 201 and repeated.json()["output"]["execution_mode"] == "LOCAL_RULES"
 
 
 def test_email_is_sent_once_and_only_on_request(sign_in, monkeypatch):

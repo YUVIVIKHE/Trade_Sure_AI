@@ -11,7 +11,8 @@ from ..models import Batch, Result
 DETAIL_COLUMNS = ("Trade Reference", "Stock", "Reconciliation Status", "Mismatched Fields",
                   "Bank Quantity", "Broker Quantity", "Bank Price", "Broker Price", "Bank Value",
                   "Broker Value", "Value Difference / Financial Exposure", "Priority",
-                  "Explanation", "Suggested Action")
+                  "Explanation", "Suggested Action", "Workflow Status",
+                  "Latest Verified Exposure", "Latest Verification")
 WORKBOOK_COLUMNS = ("Trade Ref", "Stock", "Status", "Field(s) different", "Bank value",
                     "Broker value", "Value difference / at risk (INR)", "Priority",
                     "Explanation", "Suggested action")
@@ -41,7 +42,7 @@ def exposure_text(r: Result) -> str:
     return f"{format(r.exposure.normalize(), 'f')} {r.exposure_currency or ''}".strip()
 
 
-def detail_row(r: Result) -> list:
+def detail_row(r: Result, case=None) -> list:
     bank, broker = r.bank_snapshot or {}, r.broker_snapshot or {}
     return [r.trade_ref, r.stock, label(r.status),
             ", ".join(d["field"] for d in r.differences) or "-",
@@ -49,10 +50,13 @@ def detail_row(r: Result) -> list:
             number(bank.get("price")), number(broker.get("price")),
             number(bank.get("trade_value")), number(broker.get("trade_value")),
             exposure_text(r), (r.priority or "None").title(),
-            " ".join([r.explanation, *r.financial_flags]), r.suggested_action]
+            " ".join([r.explanation, *r.financial_flags]), r.suggested_action,
+            case.status if case else ("RECONCILED" if r.status == "MATCHED" else "OPEN"),
+            (case.reverification or {}).get("exposure") if case else None,
+            (case.reverification or {}).get("state") if case else None]
 
 
-def workbook_row(r: Result) -> list:
+def workbook_row(r: Result, case=None) -> list:
     """The ten-column layout of the approved acceptance workbook."""
     def cell(key):
         values = [d[key] or "" for d in r.differences]
@@ -79,7 +83,8 @@ def summary_rows(batch: Batch) -> list[tuple]:
             ("Processing success rate (%)", number(s["processing_success_rate"]))]
 
 
-def xlsx(batch: Batch, results: list[Result]) -> bytes:
+def xlsx(batch: Batch, results: list[Result], cases: dict[str, object] | None = None) -> bytes:
+    cases = cases or {}
     book = Workbook()
     sheet = book.active
     sheet.title = "Summary"
@@ -92,7 +97,7 @@ def xlsx(batch: Batch, results: list[Result]) -> bytes:
         ws = book.create_sheet(title)
         ws.append(list(columns))
         for r in results:
-            ws.append([safe(v) for v in row(r)])
+            ws.append([safe(v) for v in row(r, cases.get(r.id))])
         for index, name in enumerate(columns, start=1):
             letter = ws.cell(1, index).column_letter
             ws.column_dimensions[letter].width = 45 if name.startswith(("Explan", "Suggest")) else 18
@@ -108,15 +113,17 @@ def xlsx(batch: Batch, results: list[Result]) -> bytes:
     return out.getvalue()
 
 
-def csv_bytes(results: list[Result]) -> bytes:
+def csv_bytes(results: list[Result], cases: dict[str, object] | None = None) -> bytes:
+    cases = cases or {}
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(DETAIL_COLUMNS)
-    writer.writerows([safe(v) for v in detail_row(r)] for r in results)
+    writer.writerows([safe(v) for v in detail_row(r, cases.get(r.id))] for r in results)
     return out.getvalue().encode("utf-8-sig")
 
 
-def pdf(batch: Batch, results: list[Result], title: str) -> bytes:
+def pdf(batch: Batch, results: list[Result], title: str, cases: dict[str, object] | None = None) -> bytes:
+    cases = cases or {}
     from xml.sax.saxutils import escape
 
     from reportlab.lib import colors
@@ -145,12 +152,16 @@ def pdf(batch: Batch, results: list[Result], title: str) -> bytes:
              table([("Measure", "Value"), *summary_rows(batch)], [70 * mm, 50 * mm]),
              Spacer(1, 6 * mm)]
     header = ["Ref", "Stock", "Status", "Fields", "Bank value", "Broker value", "Exposure",
-              "Priority", "Explanation", "Action"]
+              "Priority", "Explanation", "Action", "Workflow", "Verified exposure", "Verification"]
     rows = [header]
     for r in results:
-        row = workbook_row(r)
-        row[6] = exposure_text(r)
-        rows.append(row)
-    story.append(table(rows, [w * mm for w in (17, 27, 23, 24, 24, 24, 21, 14, 50, 50)]))
+        item = workbook_row(r, cases.get(r.id))
+        item[6] = exposure_text(r)
+        case = cases.get(r.id)
+        verification = (case.reverification or {}) if case else {}
+        item.extend([case.status if case else ("RECONCILED" if r.status == "MATCHED" else "OPEN"),
+                     verification.get("exposure"), verification.get("state")])
+        rows.append(item)
+    story.append(table(rows, [w * mm for w in (17, 27, 23, 24, 24, 24, 21, 14, 50, 50, 27, 26, 24)]))
     doc.build(story)
     return out.getvalue()

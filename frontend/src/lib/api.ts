@@ -1,6 +1,7 @@
 import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios'
 
-export type User = { id: string; email: string; full_name: string; role: string; permissions: string[] }
+export type WorkspaceRole = { name: string; label: string }
+export type User = { id: string; email: string; full_name: string; role: string; active_role: string | null; roles: WorkspaceRole[]; permissions: string[] }
 export type Session = { access_token: string; user: User }
 export type Page<T> = { items: T[]; total: number; page: number; page_size: number }
 

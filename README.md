@@ -39,6 +39,11 @@ Open <http://localhost:8080>. Passwords need at least 12 characters. See
 
 ## Run for development
 
+For Windows configuration, portable OCR, supported Redis/Celery options and the
+remaining Docker prerequisites, read [Local environment setup](docs/LOCAL_ENVIRONMENT_SETUP.md).
+The [Phase 10.1 report](docs/phase-reports/PHASE_10_1_COMPLETION_REPORT.md) records the
+latest local verification separately from the historical results below.
+
 Needs Python 3.12, Node 24 or newer, PostgreSQL 17, Redis and Tesseract
 (`brew install postgresql@17 redis tesseract`). `pg_ctl`, `redis-server` and `redis-cli`
 must be on `PATH`.
@@ -121,10 +126,11 @@ policy documents. It is refused when `ENVIRONMENT=production`.
 
 All are off until configured. See `.env.example`.
 
-- **AI investigation:** `AI_PROVIDER` (`openai` or `gemini`) with that provider's
-  `*_API_KEY` and `*_MODEL`. Trade data for one exception is sent to the provider when a
-  user asks for an analysis. Check the provider's data terms, especially on free tiers,
-  before sending real trades.
+- **AI investigation:** the seven-agent `LOCAL_RULES` mode works without an external API
+  key and does not send trade data to a model provider. The legacy OpenAI/Gemini adapter
+  settings are optional compatibility configuration; live provider execution is not part
+  of the currently enabled investigation path. See
+  [provider integration handover](docs/AI_PROVIDER_INTEGRATION_HANDOVER.md).
 - **Email:** `SMTP_*`.
 - **S3 storage:** `STORAGE_BACKEND=s3` and `S3_*`.
 
@@ -169,9 +175,14 @@ when a fix ships.
   control, CORS, headers, malformed input and login throttling is not a substitute.
 - No penetration test and no load or performance test.
 - AI, SMTP and S3 were tested only against fakes, never the real services.
-- The CI workflow has never run.
+- Phase 10 checked [the current GitHub run](https://github.com/YUVIVIKHE/Trade_Sure_AI/actions/runs/51569701635): backend and frontend passed; the Docker images job failed. Local changes have not been pushed or checked by GitHub CI.
 
 ## Known limitations
+
+The independent [Phase 10 audit](docs/phase-reports/PHASE_10_COMPLETION_REPORT.md)
+records current verification, fixes, screenshots and remaining blockers. Approval of an
+amendment currently resolves its case without fresh reconciliation; that lifecycle
+correction is reserved for Phase 11. A resolved case does not prove settlement readiness.
 
 - **OCR was tuned on two sample pages.** Expect different accuracy on other layouts,
   fonts and scan quality. Test with your own documents. The borderless-table fallback and

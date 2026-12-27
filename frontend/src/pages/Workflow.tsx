@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { BookOpen, Download, FileSearch, FileText, Mail, Paperclip, ShieldAlert, ShieldCheck, ShieldQuestion, Sparkles, Trash2 } from 'lucide-react'
 import { Badge, Button, Card, Confirm, Field, PageTitle, Pager, SearchInput, Select, State, Stat, Table, Tabs, useAction, useNotify, type Column } from '../components/ui'
 import { api, download, errorMessage, get, type Page } from '../lib/api'
@@ -71,7 +71,6 @@ export function Exceptions() {
 type Knowledge = { id: string; title: string; category: string; filename: string; created_at: string }
 export function AiHome() {
   const { can } = useAuth()
-  const settings = useQuery({ queryKey: ['settings'], queryFn: () => get<{ ai_configured: boolean }>('/settings') })
   const docs = useQuery({ queryKey: ['knowledge'], queryFn: () => get<Knowledge[]>('/knowledge') })
   const [title, setTitle] = useState('')
   const [category, setCategory] = useState('SOP')
@@ -85,7 +84,7 @@ export function AiHome() {
       <section className="mb-4 rounded-2xl bg-gradient-to-r from-navy-950 to-navy-700 p-6 text-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="flex items-center gap-2 text-lg font-semibold"><Sparkles aria-hidden className="size-5 text-emerald-400" />AI-assisted investigation</h2>
-          {settings.data && <span className={`rounded-full px-3 py-1 text-xs font-semibold ${settings.data.ai_configured ? 'bg-emerald-400/20 text-emerald-200' : 'bg-amber-400/20 text-amber-200'}`}>{settings.data.ai_configured ? 'Key and model set' : 'Not configured'}</span>}
+          <span className="rounded-full bg-emerald-400/20 px-3 py-1 text-xs font-semibold text-emerald-200">LOCAL_RULES · no LLM inference</span>
         </div>
         <ol className="mt-4 grid gap-3 text-sm md:grid-cols-3">
           {[[FileSearch, 'Open an exception', 'Pick one from the list below'], [Sparkles, 'Generate an explanation', 'Based only on the stored evidence and your policies'], [ShieldCheck, 'Verify and decide', 'AI never changes records or decisions']].map(([Icon, title, text]) => {
@@ -93,10 +92,10 @@ export function AiHome() {
             return <li key={title as string} className="flex gap-3 rounded-xl bg-white/10 p-4 ring-1 ring-inset ring-white/15"><I aria-hidden className="size-5 shrink-0 text-emerald-400" /><span><span className="block font-medium">{title as string}</span><span className="text-slate-300">{text as string}</span></span></li>
           })}
         </ol>
-        {settings.data && !settings.data.ai_configured && <p className="mt-3 text-sm text-amber-200">Set an AI provider, key and model on the server. Matching and rule-based explanations work without them.</p>}
       </section>
       <Card title="Policy knowledge base" className="mb-4">
-        <p className="mb-3 text-sm text-slate-500">Relevant passages (found by keyword search) are given to the AI and cited as sources.</p>
+        <p className="mb-3 text-sm text-slate-500">Current approved knowledge is retrieved locally and attached as cited evidence to advisory investigations.</p>
+        <Link className="mb-3 inline-block text-sm font-medium link" to="/knowledge">Open Knowledge Center</Link>
         <State loading={docs.isLoading} error={docs.error} empty={docs.data?.length === 0 && 'No policy documents.'}>
           <ul className="mb-4 grid gap-3 text-sm md:grid-cols-2 xl:grid-cols-3">{docs.data?.map((d) => (
             <li key={d.id} className="flex items-center gap-3 rounded-xl border border-slate-200 p-3">
@@ -119,6 +118,132 @@ export function AiHome() {
       {removing && <Confirm danger title="Remove policy document" message={`Remove "${removing.title}" from the knowledge base?`} confirmLabel="Remove" onConfirm={() => remove.mutate(removing.id)} onClose={() => setRemoving(null)} />}
     </>
   )
+}
+
+type KnowledgeDoc = {
+  id: string; family_id: string; document_code: string; version: number; title: string;
+  category: string; filename: string; description: string; issuer: string; source_reference: string;
+  effective_from: string | null; effective_to: string | null; status: string; review_status: string;
+  approval_status: string; indexing_mode: string; chunk_count: number; embedding_count: number;
+  uploaded_at: string | null; approved_at: string | null
+}
+type KnowledgeHit = {
+  document_id: string; document_code: string; title: string; category: string; issuer: string;
+  document_version: number; document_status: string; chunk_id: string; source_location: string;
+  heading: string; excerpt: string; effective_from: string | null; effective_to: string | null;
+  retrieval_methods: string[]; retrieval_mode: string; relevance_score: number
+}
+type KnowledgeSearch = { mode: string; semantic_available: boolean; items: KnowledgeHit[];
+  insufficient_evidence: boolean; message: string | null; conflicts: { group: string; sources: { document_id: string; title: string; document_version: number; effective_from: string | null; chunk_id: string }[] }[] }
+
+export function KnowledgeCenter() {
+  const [searchParams] = useSearchParams()
+  const { can } = useAuth()
+  const [query, setQuery] = useState('')
+  const [title, setTitle] = useState('')
+  const [category, setCategory] = useState(searchParams.has('document') ? '' : 'INTERNAL_OPERATIONAL_POLICY')
+  const [issuer, setIssuer] = useState('Fictional demonstration source')
+  const [sourceReference, setSourceReference] = useState('')
+  const [description, setDescription] = useState('')
+  const [effectiveFrom, setEffectiveFrom] = useState('')
+  const [effectiveTo, setEffectiveTo] = useState('')
+  const [submitForReview, setSubmitForReview] = useState(true)
+  const [file, setFile] = useState<File | null>(null)
+  const [familyId, setFamilyId] = useState('')
+  const [selected, setSelected] = useState(searchParams.get('document') ?? '')
+  const manageable = can('knowledge:manage')
+  const approvable = can('knowledge:approve')
+  const docs = useQuery({ queryKey: ['knowledge-center', category], queryFn: () => get<KnowledgeDoc[]>('/knowledge', { category: category || undefined }) })
+  const embedding = useQuery({ queryKey: ['knowledge-embedding-status'], queryFn: () => get<{ available: boolean; provider: string; model_id: string; dimension?: number; reason?: string }>('/knowledge/embedding-status') })
+  const search = useQuery({ queryKey: ['knowledge-search', query], enabled: query.trim().length > 1,
+    queryFn: () => get<KnowledgeSearch>('/knowledge/search', { q: query, limit: 8 }) })
+  const detail = useQuery({ queryKey: ['knowledge-detail', selected], enabled: Boolean(selected),
+    queryFn: () => get<KnowledgeDoc & { chunks: { id: string; position: number; source_location: string; heading: string; text: string }[] }>(`/knowledge/${selected}`) })
+  const history = useQuery({ queryKey: ['knowledge-versions', selected], enabled: Boolean(selected),
+    queryFn: () => get<KnowledgeDoc[]>(`/knowledge/${selected}/versions`) })
+  const upload = useAction(() => {
+    if (!file) return Promise.reject(new Error('Choose a knowledge file first'))
+    const body = new FormData()
+    body.append('title', title); body.append('category', category); body.append('issuer', issuer)
+    body.append('source_reference', sourceReference); body.append('description', description)
+    if (effectiveFrom) body.append('effective_from', effectiveFrom)
+    if (effectiveTo) body.append('effective_to', effectiveTo)
+    if (familyId) body.append('family_id', familyId)
+    body.append('submit_for_review', String(submitForReview))
+    body.append('file', file)
+    return api.post('/knowledge', body)
+  }, 'Knowledge version uploaded for review', () => { setFile(null); setTitle(''); setFamilyId('') })
+  const approve = useAction<string>((id) => api.post(`/knowledge/${id}/approve`), 'Knowledge version approved')
+  const submit = useAction<string>((id) => api.post(`/knowledge/${id}/submit-for-review`), 'Draft submitted for review')
+  const archive = useAction<string>((id) => api.post(`/knowledge/${id}/archive`), 'Knowledge version archived')
+  const reprocess = useAction<string>((id) => api.post(`/knowledge/${id}/reprocess`), 'Knowledge source reprocessed')
+  const reindex = useAction<string>((id) => api.post(`/knowledge/${id}/reindex`), 'Knowledge index refreshed')
+  const categories = ['', 'REGULATORY_REFERENCE', 'SETTLEMENT_GUIDANCE', 'INTERNAL_OPERATIONAL_POLICY',
+    'RECONCILIATION_RULES', 'STANDARD_OPERATING_PROCEDURE', 'EXCEPTION_RESOLUTION',
+    'APPROVED_HISTORICAL_CASE', 'SOP', 'BROKER_RULES', 'RECONCILIATION_POLICY',
+    'EXCEPTION_HANDLING', 'SETTLEMENT', 'GUIDELINE']
+  return <>
+    <PageTitle title="Knowledge Center" hint="Versioned policy evidence for investigations. Only current, approved, effective sources enter active retrieval." />
+    <div className="mb-4 grid gap-3 sm:grid-cols-2">
+      <Card title="Retrieval provider">
+        <div className="flex flex-wrap items-center gap-2"><Badge value={embedding.data?.available ? 'LOCAL_EMBEDDINGS_READY' : 'KEYWORD_FALLBACK'} />
+          <span className="break-all text-xs text-slate-600">{embedding.data?.model_id ?? 'Checking local model…'}</span></div>
+        <p className="mt-2 text-xs text-slate-500">{embedding.data?.available ? `Local sentence embeddings active (${embedding.data.dimension} dimensions).` : embedding.data?.reason ?? 'Semantic retrieval availability has not been verified.'}</p>
+      </Card>
+      <Card title="Governance">
+        <p className="text-sm text-slate-600">Uploads remain in review until an authorized reviewer approves them. A new approved version supersedes the previous active version. Uploaded content is treated as untrusted source data.</p>
+      </Card>
+    </div>
+    <Card title="Search approved knowledge" className="mb-4">
+      <Field label="Search policy and operational guidance"><input className="input w-full" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="e.g. execution price discrepancy, independent approval" /></Field>
+      {search.data && <div className="mt-4">
+        <div className="mb-3 flex flex-wrap items-center gap-2"><span className="text-sm font-semibold">Retrieval mode</span><Badge value={search.data.mode} />
+          {!search.data.semantic_available && <span className="text-xs text-amber-800">Semantic provider unavailable; these are keyword fallback results.</span>}</div>
+        {search.data.message && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{search.data.message}</p>}
+        {search.data.conflicts.map((conflict) => <p key={conflict.group} role="alert" className="mt-2 rounded-lg bg-red-50 p-3 text-sm text-red-800">Conflicting approved sources in {conflict.group}: {conflict.sources.map((source) => `${source.title} v${source.document_version}`).join(' · ')}</p>)}
+        <ol className="mt-3 grid gap-3">{search.data.items.map((hit) => <li key={hit.chunk_id} className="rounded-xl border border-slate-200 p-4">
+          <div className="flex flex-wrap items-center gap-2"><button type="button" className="font-semibold link" onClick={() => { setSelected(hit.document_id); setCategory('') }}>{hit.title}</button><Badge value={`V${hit.document_version}`} /><Badge value={hit.category} /><span className="text-xs text-slate-500">{hit.source_location} · rank signal {hit.relevance_score}</span></div>
+          {hit.heading && <p className="mt-2 text-xs font-semibold text-slate-600">{hit.heading}</p>}<p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">{hit.excerpt}</p>
+          <p className="mt-2 break-all text-[11px] text-slate-400">Document {hit.document_id} · chunk {hit.chunk_id} · {hit.retrieval_methods.join(' + ')} · effective {hit.effective_from ?? 'not specified'}–{hit.effective_to ?? 'open'}</p>
+        </li>)}</ol>
+      </div>}
+    </Card>
+    <Card title="Knowledge library" className="mb-4" actions={<label className="text-xs text-slate-600">Category <select className="input ml-1 !w-auto" value={category} onChange={(event) => setCategory(event.target.value)}><option value="">All categories</option>{categories.slice(1).map((item) => <option key={item} value={item}>{words(item)}</option>)}</select></label>}>
+      <State loading={docs.isLoading} error={docs.error} empty={docs.data?.length === 0 && 'No knowledge documents match this filter.'}>
+        <ul className="grid gap-3 lg:grid-cols-2">{docs.data?.map((doc) => <li key={doc.id} className="min-w-0 rounded-xl border border-slate-200 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><button type="button" className="break-words text-left font-semibold text-navy-900 underline decoration-slate-300 underline-offset-2" onClick={() => setSelected(selected === doc.id ? '' : doc.id)}>{doc.title}</button><p className="mt-1 break-all text-xs text-slate-500">{doc.filename} · v{doc.version} · {doc.issuer}</p></div><Badge value={doc.status} /></div>
+          <div className="mt-2 flex flex-wrap gap-2 text-xs"><Badge value={doc.review_status} /><Badge value={doc.approval_status} /><Badge value={doc.indexing_mode} /><span>{doc.chunk_count} chunks · {doc.embedding_count} embeddings</span></div>
+          {doc.source_reference && <p className="mt-2 break-all text-xs text-slate-500">Source: {doc.source_reference}</p>}
+          <div className="mt-3 flex flex-wrap gap-2">
+            {approvable && doc.status === 'READY_FOR_REVIEW' && <Button variant="primary" busy={approve.isPending} onClick={() => approve.mutate(doc.id)}>Approve version</Button>}
+            {manageable && doc.status === 'DRAFT' && <Button variant="primary" busy={submit.isPending} onClick={() => submit.mutate(doc.id)}>Submit for review</Button>}
+            {manageable && doc.status !== 'APPROVED' && doc.status !== 'ARCHIVED' && <Button busy={reprocess.isPending} onClick={() => reprocess.mutate(doc.id)}>Reprocess</Button>}
+            {manageable && doc.status !== 'ARCHIVED' && <Button busy={reindex.isPending} onClick={() => reindex.mutate(doc.id)}>Reindex</Button>}
+            {manageable && doc.status !== 'ARCHIVED' && <Button variant="danger" busy={archive.isPending} onClick={() => archive.mutate(doc.id)}>Archive</Button>}
+            {manageable && <Button onClick={() => { setFamilyId(doc.id); setTitle(doc.title); setCategory(doc.category) }}>Upload next version</Button>}
+          </div>
+          {selected === doc.id && <div className="mt-3 border-t border-slate-100 pt-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Version history</h3><ul className="mt-2 flex flex-wrap gap-2">{history.data?.map((item) => <li key={item.id}><Badge value={`v${item.version} ${item.status}`} /></li>)}</ul>
+            {detail.data?.chunks.map((chunk) => <article key={chunk.id} className="mt-3 rounded-lg bg-slate-50 p-3"><p className="text-xs font-medium text-slate-600">{chunk.heading || 'Source excerpt'} · {chunk.source_location}</p><p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">{chunk.text}</p><p className="mt-1 break-all text-[10px] text-slate-400">Chunk {chunk.id}</p></article>)}
+          </div>}
+        </li>)}</ul>
+      </State>
+    </Card>
+    {manageable && <Card title={familyId ? `Upload next version · ${title}` : 'Upload knowledge document'}>
+      <form className="grid gap-3 md:grid-cols-2" onSubmit={(event) => { event.preventDefault(); upload.mutate() }}>
+        <Field label="Source title"><input className="input" required maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} /></Field>
+        <Field label="Category"><select className="input" value={category} onChange={(event) => setCategory(event.target.value)}>{categories.slice(1).map((item) => <option key={item} value={item}>{words(item)}</option>)}</select></Field>
+        <Field label="Issuing organization"><input className="input" required value={issuer} onChange={(event) => setIssuer(event.target.value)} /></Field>
+        <Field label="Source reference (URL or internal reference)"><input className="input" value={sourceReference} onChange={(event) => setSourceReference(event.target.value)} /></Field>
+        <Field label="Effective from"><input className="input" type="date" value={effectiveFrom} onChange={(event) => setEffectiveFrom(event.target.value)} /></Field>
+        <Field label="Effective to"><input className="input" type="date" value={effectiveTo} onChange={(event) => setEffectiveTo(event.target.value)} /></Field>
+        <Field label="Description"><input className="input" value={description} onChange={(event) => setDescription(event.target.value)} /></Field>
+        <Field label="File (TXT, MD, text PDF, DOCX, CSV, XLSX)"><input className="input" type="file" required accept=".txt,.md,.pdf,.docx,.csv,.xlsx" onChange={(event) => setFile(event.target.files?.[0] ?? null)} /></Field>
+        <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={submitForReview} onChange={(event) => setSubmitForReview(event.target.checked)} /> Submit directly for review</label>
+        <div className="md:col-span-2"><Button type="submit" variant="primary" busy={upload.isPending}>{submitForReview ? 'Upload for review' : 'Save draft'}</Button></div>
+      </form>
+    </Card>}
+  </>
 }
 
 type Ticket = { id: string; code: string; trade_ref: string; category: string; priority: string; status: string; assignee_id: string | null; assignee_name: string | null; due_date: string | null; created_at: string; description: string; resolution_notes: string; case_id: string }

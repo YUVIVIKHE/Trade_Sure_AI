@@ -17,9 +17,11 @@ log = logging.getLogger(__name__)
 
 # Users, roles, sessions, brokers, matching rules and policy documents are kept.
 # No CASCADE: a new table that points at one of these fails loudly until it is listed.
-TABLES = ("documents", "document_processing_jobs", "trades", "trade_corrections",
-          "reconciliation_batches", "reconciliation_results", "workflow_cases", "case_events",
+TABLES = ("case_amendments", "evidence_passport_snapshots", "documents", "document_processing_jobs",
+          "trades", "trade_corrections", "reconciliation_batches", "reconciliation_results", "workflow_cases", "case_events",
           "tickets", "ticket_attachments", "email_drafts", "approval_requests", "ai_analyses",
+          "agent_executions", "investigation_runs",
+          "workflow_events",
           "audit_logs")
 
 

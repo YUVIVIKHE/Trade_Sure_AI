@@ -12,7 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from starlette.exceptions import HTTPException
 
-from .api import admin, auth, documents, reconciliation, workflow
+from .api import activity, admin, auth, documents, passports, reconciliation, workflow
 from .core.config import get_settings
 from .core.context import client_ip, correlation_id, setup_logging
 from .core.db import engine
@@ -29,6 +29,9 @@ def error(status: int, code: str, message: str, details=None) -> JSONResponse:
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    from .extraction import ocr
+
+    ocr.configure(settings.tesseract_cmd, settings.tessdata_prefix, settings.tessdata_best_dir)
     setup_logging()
     production = settings.environment == "production"
     app = FastAPI(title="TradeSure AI API", version="1.0.0",
@@ -43,16 +46,23 @@ def create_app() -> FastAPI:
         correlation_id.set(trace)
         client_ip.set(request.client.host if request.client else None)
         limit = (settings.max_upload_mb + 2) * 1024 * 1024
-        if int(request.headers.get("content-length") or 0) > limit:
-            return error(413, "FILE_TOO_LARGE", "The request is too large")
         started = time.perf_counter()
         try:
-            response = await call_next(request)
-        except OperationalError:
-            log.exception("database unavailable")
+            try:
+                length = int(request.headers.get("content-length") or 0)
+            except ValueError:
+                length = -1
+            if length < 0:
+                response = error(400, "INVALID_CONTENT_LENGTH", "Invalid Content-Length header")
+            elif length > limit:
+                response = error(413, "FILE_TOO_LARGE", "The request is too large")
+            else:
+                response = await call_next(request)
+        except OperationalError as exc:
+            log.error("database unavailable", extra={"fields": {"exception_type": type(exc).__name__}})
             response = error(503, "DATABASE_UNAVAILABLE", "The database is unavailable. Try again.")
-        except Exception:
-            log.exception("unhandled error")
+        except Exception as exc:
+            log.error("unhandled error", extra={"fields": {"exception_type": type(exc).__name__}})
             response = error(500, "INTERNAL_ERROR", "Something went wrong. Quote the reference id.")
         response.headers.update({
             "X-Correlation-ID": trace, "X-Content-Type-Options": "nosniff",
@@ -89,7 +99,7 @@ def create_app() -> FastAPI:
     async def http_error(request, exc: HTTPException):
         return error(exc.status_code, "HTTP_ERROR", str(exc.detail))
 
-    for module in (auth, documents, reconciliation, workflow, admin):
+    for module in (auth, documents, reconciliation, workflow, admin, activity, passports):
         app.include_router(module.router, prefix="/api/v1")
 
     @app.get("/health/live", tags=["Health"])

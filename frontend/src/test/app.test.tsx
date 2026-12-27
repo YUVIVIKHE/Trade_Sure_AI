@@ -5,12 +5,14 @@ import type { ReactNode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Toaster } from '../components/ui'
+import LiveActivity from '../components/LiveActivity'
 import * as apiModule from '../lib/api'
 import { AuthContext } from '../lib/auth'
 import { money } from '../lib/format'
 import Login from '../pages/Login'
+import { DocumentDetail } from '../pages/Documents'
 import { ResultsTable, type Result } from '../pages/Reconciliation'
-import { Approvals, Exceptions } from '../pages/Workflow'
+import { Approvals, Exceptions, KnowledgeCenter } from '../pages/Workflow'
 
 vi.mock('../lib/api', async (original) => ({
   ...(await original<typeof apiModule>()),
@@ -22,11 +24,11 @@ const post = vi.mocked(apiModule.api.post)
 
 const signIn = vi.fn()
 function show(node: ReactNode, permissions: string[] = []) {
-  const user = { id: 'me', email: 'a@b.example', full_name: 'A', role: 'X', permissions }
+  const user = { id: 'me', email: 'a@b.example', full_name: 'A', role: 'X', active_role: 'TRADE_OPERATIONS', roles: [{ name: 'TRADE_OPERATIONS', label: 'Trade Operations Analyst' }], permissions }
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <Toaster>
-        <AuthContext.Provider value={{ user, ready: true, can: (p) => permissions.includes(p), signIn, signOut: vi.fn() }}>
+        <AuthContext.Provider value={{ user, ready: true, selectionRequired: false, can: (p) => permissions.includes(p), signIn, selectRole: vi.fn(), signOut: vi.fn() }}>
           <MemoryRouter><Routes><Route path="*" element={node} /></Routes></MemoryRouter>
         </AuthContext.Provider>
       </Toaster>
@@ -64,6 +66,17 @@ describe('login', () => {
     await userEvent.type(screen.getByLabelText('Password'), 'secret')
     await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
     await waitFor(() => expect(signIn).toHaveBeenCalledWith('ops@tradesure.example', 'secret'))
+  })
+})
+
+describe('live activity', () => {
+  it('shows persisted case events and exposes a compact mobile toggle', async () => {
+    get.mockResolvedValue({ items: [{ id: 'e1', case_id: 'case-1', document_id: null, batch_id: null, actor_id: null, actor_name: 'System', stage: 'MATCHING', event_type: 'MATCHING_COMPLETED', status: 'DONE', message: 'Trade TRD001 matched', related_type: 'result', related_id: 'r1', attempt: null, details: {}, at: '2026-12-27T10:00:00Z' }] } as never)
+    const view = show(<LiveActivity />)
+    expect(view.container.querySelector('.lg\\:block')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /Live activity/ }))
+    expect(await screen.findByText('Trade TRD001 matched')).toBeVisible()
+    expect(get).toHaveBeenCalledWith('/activity', {})
   })
 })
 
@@ -115,7 +128,51 @@ describe('approvals', () => {
   })
 })
 
+describe('knowledge center', () => {
+  it('opens a cited source even when the library category filter hides it', async () => {
+    const doc = { id: 'policy-1', family_id: '', document_code: 'DEMO-PRICE-01', version: 1,
+      title: 'Fictional execution price discrepancy review', category: 'RECONCILIATION_RULES',
+      filename: 'price.txt', description: '', issuer: 'Fictional Demo', source_reference: 'demo://price',
+      effective_from: null, effective_to: null, status: 'APPROVED', review_status: 'APPROVED',
+      approval_status: 'APPROVED', indexing_mode: 'KEYWORD_FALLBACK', chunk_count: 1,
+      embedding_count: 0, uploaded_at: null, approved_at: null }
+    get.mockImplementation(async (url: string) => {
+      if (url === '/knowledge/embedding-status') return { available: false, model_id: 'local-only' } as never
+      if (url === '/knowledge/search') return { mode: 'KEYWORD_FALLBACK', semantic_available: false,
+        items: [{ document_id: doc.id, document_code: doc.document_code, title: doc.title,
+          category: doc.category, issuer: doc.issuer, document_version: 1, document_status: 'APPROVED',
+          chunk_id: 'chunk-1', source_location: 'paragraph 1', heading: '', excerpt: 'Corrected written confirmation.',
+          effective_from: null, effective_to: null, retrieval_methods: ['keyword'],
+          retrieval_mode: 'KEYWORD_FALLBACK', relevance_score: 0.1 }], insufficient_evidence: false,
+        message: null, conflicts: [] } as never
+      if (url === '/knowledge') {
+        const params = get.mock.calls.at(-1)?.[1] as { category?: string } | undefined
+        return (params?.category ? [] : [doc]) as never
+      }
+      if (url === `/knowledge/${doc.id}/versions`) return [doc] as never
+      if (url === `/knowledge/${doc.id}`) return { ...doc,
+        chunks: [{ id: 'chunk-1', position: 0, source_location: 'paragraph 1', heading: '', text: 'Corrected written confirmation.' }] } as never
+      return [] as never
+    })
+    show(<KnowledgeCenter />, ['knowledge:manage', 'knowledge:approve'])
+    await userEvent.type(screen.getByLabelText('Search policy and operational guidance'), 'price discrepancy')
+    await userEvent.click(await screen.findByRole('button', { name: doc.title }))
+    expect(await screen.findByText('Version history')).toBeVisible()
+    expect(await screen.findAllByText('Corrected written confirmation.')).toHaveLength(2)
+  })
+})
+
 describe('error states', () => {
+  it('shows a failed PDF preview instead of loading forever', async () => {
+    get.mockResolvedValue({ id: 'doc', filename: 'synthetic.pdf', extension: 'pdf', status: 'EXTRACTED',
+      doc_type: 'BANK_RECORD', warnings: [], trades: [], stages: [], uploaded_at: '2026-12-23T00:00:00Z' } as never)
+    vi.mocked(apiModule.api.get).mockRejectedValue({ response: { status: 503 } })
+    show(<DocumentDetail />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Preview' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Request failed (503)')
+    expect(screen.queryByText('Loading preview…')).toBeNull()
+  })
+
   it('shows the server message and allows a retry', async () => {
     get.mockRejectedValue({ response: { status: 503, data: { error: { message: 'The database is unavailable.' } } } })
     show(<Exceptions />)

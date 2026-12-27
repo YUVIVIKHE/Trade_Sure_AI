@@ -12,8 +12,10 @@ class JsonFormatter(logging.Formatter):
                 "logger": record.name, "message": record.getMessage(),
                 "correlation_id": correlation_id.get()}
         data.update(getattr(record, "fields", {}))
+        # Do not serialize exception messages or tracebacks: database/HTTP client
+        # exceptions can contain credentials embedded in connection strings.
         if record.exc_info:
-            data["exception"] = self.formatException(record.exc_info)
+            data["exception_type"] = record.exc_info[0].__name__ if record.exc_info[0] else "Exception"
         return json.dumps(data, default=str)
 
 

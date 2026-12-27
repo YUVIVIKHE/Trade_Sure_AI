@@ -52,6 +52,24 @@ class User(Base):
     created_at: Mapped[datetime] = ts()
 
 
+class UserRoleGrant(Base):
+    """A human's explicitly granted operational workspace roles."""
+    __tablename__ = "user_role_grants"
+    user_id: Mapped[str] = fk("users.id", primary_key=True)
+    role_name: Mapped[str] = mapped_column(String(32), primary_key=True)
+    granted_by: Mapped[str | None] = fk("users.id")
+    granted_at: Mapped[datetime] = ts()
+
+
+class AuthSession(Base):
+    """Per-login active role, keyed to the rotating refresh-token family."""
+    __tablename__ = "auth_sessions"
+    family_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = fk("users.id", index=True)
+    active_role: Mapped[str | None] = mapped_column(String(32))
+    updated_at: Mapped[datetime] = ts(onupdate=now)
+
+
 class RefreshToken(Base):
     __tablename__ = "refresh_tokens"
     id: Mapped[str] = pk()
@@ -132,6 +150,7 @@ class Trade(Base):
     validation_status: Mapped[str] = mapped_column(String(14))
     duplicate_indicator: Mapped[bool] = mapped_column(default=False)
     excluded: Mapped[bool] = mapped_column(default=False)
+    revision: Mapped[int] = mapped_column(default=1)
     processed_at: Mapped[datetime] = ts()
     document: Mapped[Document] = relationship()
     __table_args__ = (UniqueConstraint("document_id", "row_no", "page"),)
@@ -212,9 +231,11 @@ class Case(Base):
     __tablename__ = "workflow_cases"
     id: Mapped[str] = pk()
     result_id: Mapped[str] = fk("reconciliation_results.id", unique=True)
-    status: Mapped[str] = mapped_column(String(20), default="OPEN", index=True)
+    status: Mapped[str] = mapped_column(String(32), default="OPEN", index=True)
     assignee_id: Mapped[str | None] = fk("users.id", index=True)
     resolution_notes: Mapped[str] = mapped_column(Text, default="")
+    reverification: Mapped[dict | None] = mapped_column(Json)
+    approved_action_id: Mapped[str | None] = mapped_column(String(36))
     updated_at: Mapped[datetime] = ts(onupdate=now)
     result: Mapped[Result] = relationship()
 
@@ -291,6 +312,22 @@ class Approval(Base):
     )
 
 
+class Amendment(Base):
+    """An immutable link from a case to a newly extracted broker document row."""
+    __tablename__ = "case_amendments"
+    id: Mapped[str] = pk()
+    case_id: Mapped[str] = fk("workflow_cases.id", index=True)
+    target_trade_id: Mapped[str] = fk("trades.id", index=True)
+    document_id: Mapped[str] = fk("documents.id", index=True)
+    source_trade_id: Mapped[str] = fk("trades.id", index=True)
+    evidence_snapshot: Mapped[dict] = mapped_column(Json)
+    reason: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(12), default="LINKED")
+    created_by: Mapped[str] = fk("users.id")
+    created_at: Mapped[datetime] = ts()
+    __table_args__ = (UniqueConstraint("case_id", "document_id", "source_trade_id"),)
+
+
 class AiAnalysis(Base):
     __tablename__ = "ai_analyses"
     id: Mapped[str] = pk()
@@ -302,23 +339,123 @@ class AiAnalysis(Base):
     created_at: Mapped[datetime] = ts()
 
 
+class InvestigationRun(Base):
+    """Immutable evidence snapshot and lifecycle for a bounded local investigation."""
+    __tablename__ = "investigation_runs"
+    id: Mapped[str] = pk()
+    case_id: Mapped[str] = fk("workflow_cases.id", index=True)
+    requested_by: Mapped[str] = fk("users.id")
+    idempotency_key: Mapped[str | None] = mapped_column(String(100), unique=True)
+    status: Mapped[str] = mapped_column(String(24), index=True)
+    execution_mode: Mapped[str] = mapped_column(String(32), default="LOCAL_RULES")
+    evidence_hash: Mapped[str] = mapped_column(String(64), index=True)
+    evidence_snapshot: Mapped[dict] = mapped_column(Json)
+    recommendation: Mapped[dict | None] = mapped_column(Json)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = ts(index=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (Index("uq_investigation_case_snapshot", "case_id", "evidence_hash", unique=True,
+                            postgresql_where=text("status IN ('QUEUED','RUNNING','COMPLETED','NEEDS_HUMAN_REVIEW')"),
+                            sqlite_where=text("status IN ('QUEUED','RUNNING','COMPLETED','NEEDS_HUMAN_REVIEW')")),)
+
+
+class AgentExecution(Base):
+    """One durable agent attempt; retries add rows and preserve prior evidence."""
+    __tablename__ = "agent_executions"
+    id: Mapped[str] = pk()
+    run_id: Mapped[str] = fk("investigation_runs.id", index=True)
+    agent_key: Mapped[str] = mapped_column(String(40), index=True)
+    attempt: Mapped[int]
+    status: Mapped[str] = mapped_column(String(24), index=True)
+    execution_mode: Mapped[str] = mapped_column(String(32), default="LOCAL_RULES")
+    dependencies: Mapped[list] = mapped_column(Json, default=list)
+    tool_summaries: Mapped[list] = mapped_column(Json, default=list)
+    result: Mapped[dict | None] = mapped_column(Json)
+    error: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime] = ts()
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (UniqueConstraint("run_id", "agent_key", "attempt"),)
+
+
 class KnowledgeDocument(Base):
     __tablename__ = "knowledge_documents"
+    __table_args__ = (Index("uq_knowledge_file_sha256", "sha256", unique=True,
+                            postgresql_where=text("sha256 <> ''"),
+                            sqlite_where=text("sha256 <> ''")),)
     id: Mapped[str] = pk()
+    family_id: Mapped[str] = mapped_column(String(36), index=True, default=uid)
+    document_code: Mapped[str] = mapped_column(String(80), default="")
+    conflict_group: Mapped[str] = mapped_column(String(80), default="")
+    version: Mapped[int] = mapped_column(default=1)
     title: Mapped[str] = mapped_column(String(200))
     category: Mapped[str] = mapped_column(String(40))
     filename: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str] = mapped_column(Text, default="")
+    issuer: Mapped[str] = mapped_column(String(200), default="Fictional demonstration source")
+    source_reference: Mapped[str] = mapped_column(String(500), default="")
+    effective_from: Mapped[date | None] = mapped_column(Date)
+    effective_to: Mapped[date | None] = mapped_column(Date)
+    sha256: Mapped[str] = mapped_column(String(64), default="", index=True)
+    storage_key: Mapped[str] = mapped_column(String(500), default="")
+    status: Mapped[str] = mapped_column(String(32), default="READY_FOR_REVIEW", index=True)
+    review_status: Mapped[str] = mapped_column(String(24), default="PENDING")
+    approval_status: Mapped[str] = mapped_column(String(24), default="PENDING")
+    uploaded_at: Mapped[datetime] = ts()
     uploaded_by: Mapped[str] = fk("users.id")
+    approved_by: Mapped[str | None] = mapped_column(String(36), ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    indexing_mode: Mapped[str] = mapped_column(String(24), default="KEYWORD_FALLBACK")
+    processing_error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = ts()
 
 
 class Chunk(Base):
     __tablename__ = "document_chunks"
+    __table_args__ = (Index("ix_document_chunks_text_fts",
+                            text("to_tsvector('english', text)"), postgresql_using="gin"),)
     id: Mapped[str] = pk()
     knowledge_document_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("knowledge_documents.id", ondelete="CASCADE"), index=True)
     ordinal: Mapped[int]
+    position: Mapped[int] = mapped_column(default=0)
+    source_location: Mapped[str] = mapped_column(String(200), default="")
+    heading: Mapped[str] = mapped_column(String(300), default="")
+    content_hash: Mapped[str] = mapped_column(String(64), default="", index=True)
+    chunk_metadata: Mapped[dict] = mapped_column("metadata_json", Json, default=dict)
     text: Mapped[str] = mapped_column(Text)
+
+
+class KnowledgeEmbedding(Base):
+    """Bounded portable vector adapter; JSON storage can migrate to pgvector."""
+    __tablename__ = "knowledge_embeddings"
+    id: Mapped[str] = pk()
+    chunk_id: Mapped[str] = mapped_column(String(36), ForeignKey("document_chunks.id", ondelete="CASCADE"), index=True)
+    knowledge_document_id: Mapped[str] = mapped_column(String(36), ForeignKey("knowledge_documents.id", ondelete="CASCADE"), index=True)
+    document_version: Mapped[int]
+    model_id: Mapped[str] = mapped_column(String(200))
+    dimension: Mapped[int]
+    vector: Mapped[list] = mapped_column(Json)
+    created_at: Mapped[datetime] = ts()
+    __table_args__ = (UniqueConstraint("chunk_id", "model_id", name="uq_knowledge_embedding_model"),)
+
+
+class EvidencePassportSnapshot(Base):
+    """Immutable finalized view of existing trade evidence and its integrity manifest."""
+    __tablename__ = "evidence_passport_snapshots"
+    id: Mapped[str] = pk()
+    result_id: Mapped[str] = fk("reconciliation_results.id", index=True)
+    case_id: Mapped[str | None] = fk("workflow_cases.id", index=True)
+    version: Mapped[int]
+    schema_version: Mapped[str] = mapped_column(String(12), default="2.0")
+    outcome: Mapped[str] = mapped_column(String(40))
+    payload: Mapped[dict] = mapped_column(Json)
+    manifest: Mapped[dict] = mapped_column(Json)
+    manifest_sha256: Mapped[str] = mapped_column(String(64), index=True)
+    payload_sha256: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str | None] = fk("users.id")
+    created_at: Mapped[datetime] = ts(index=True)
+    __table_args__ = (UniqueConstraint("result_id", "version", name="uq_passport_snapshot_version"),)
 
 
 class AuditLog(Base):
@@ -334,3 +471,23 @@ class AuditLog(Base):
     details: Mapped[dict] = mapped_column(Json, default=dict)
     correlation_id: Mapped[str | None] = mapped_column(String(64))
     ip: Mapped[str | None] = mapped_column(String(64))
+
+
+class WorkflowEvent(Base):
+    """Persisted observable lifecycle event; never contains model reasoning."""
+    __tablename__ = "workflow_events"
+    id: Mapped[str] = pk()
+    case_id: Mapped[str | None] = fk("workflow_cases.id", index=True)
+    document_id: Mapped[str | None] = fk("documents.id", index=True)
+    batch_id: Mapped[str | None] = fk("reconciliation_batches.id", index=True)
+    actor_id: Mapped[str | None] = fk("users.id", index=True)
+    stage: Mapped[str] = mapped_column(String(32), index=True)
+    event_type: Mapped[str] = mapped_column(String(60), index=True)
+    status: Mapped[str] = mapped_column(String(20), index=True)
+    message: Mapped[str] = mapped_column(Text)
+    related_type: Mapped[str | None] = mapped_column(String(32))
+    related_id: Mapped[str | None] = mapped_column(String(64))
+    attempt: Mapped[int | None]
+    dedup_key: Mapped[str] = mapped_column(String(180), unique=True)
+    details: Mapped[dict] = mapped_column(Json, default=dict)
+    at: Mapped[datetime] = ts(index=True)

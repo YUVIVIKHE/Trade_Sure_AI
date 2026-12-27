@@ -83,8 +83,9 @@ export function Brokers() {
   )
 }
 
-type Account = { id: string; email: string; full_name: string; role: string; is_active: boolean }
+type Account = { id: string; email: string; full_name: string; role: string; is_active: boolean; granted_roles: string[] }
 const ROLES = ['ADMIN', 'OPERATIONS', 'APPROVER', 'AUDITOR'] as const
+const WORKSPACE_ROLES = ['TRADE_OPERATIONS', 'RECONCILIATION_SPECIALIST', 'EXCEPTION_INVESTIGATOR', 'SUPERVISOR', 'AUDITOR'] as const
 const userSchema = z.object({ email: z.email('Enter a valid email'), full_name: z.string().trim().min(1, 'Name is required'), password: z.string().min(12, 'At least 12 characters'), role: z.enum(ROLES) })
 export function Users() {
   const { user: me } = useAuth()
@@ -98,6 +99,7 @@ export function Users() {
   const create = useAction((v: z.infer<typeof userSchema>) => api.post('/users', v), 'User created', () => { setCreating(false); reset() })
   const patch = useAction((v: { id: string; body: object }) => api.patch(`/users/${v.id}`, v.body), 'User updated')
   const setRole = useAction((v: { name: string; permissions: string[] }) => api.put(`/roles/${v.name}`, { permissions: v.permissions }), 'Permissions saved')
+  const grant = useAction((v: { id: string; roles: string[] }) => api.put(`/users/${v.id}/role-grants`, { roles: v.roles }), 'Workspace access saved')
   return (
     <>
       <PageTitle title="User Management"><Button variant="primary" onClick={() => setCreating(true)}>Add user</Button></PageTitle>
@@ -106,6 +108,7 @@ export function Users() {
           <Table rows={q.data?.items ?? []} columns={[
             { header: 'Name', cell: (u) => <span className="flex items-center gap-3 whitespace-nowrap font-medium"><span aria-hidden className="grid size-8 place-items-center rounded-full bg-navy-900 text-xs font-semibold text-white">{u.full_name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase()}</span>{u.full_name}</span> }, { header: 'Email', cell: (u) => u.email },
             { header: 'Role', cell: (u) => <select aria-label={`Role of ${u.full_name}`} className="input w-auto" disabled={u.id === me?.id} value={u.role} onChange={(e) => patch.mutate({ id: u.id, body: { role: e.target.value } })}>{ROLES.map((r) => <option key={r} value={r}>{words(r)}</option>)}</select> },
+            { header: 'Granted workspaces', cell: (u) => <details className="min-w-48"><summary className="cursor-pointer text-xs font-medium text-navy-700">{u.granted_roles.map(words).join(', ') || 'No access'}</summary><div className="mt-2 space-y-1.5 rounded-lg border border-slate-200 bg-white p-2">{WORKSPACE_ROLES.map((role) => <label key={role} className="flex items-center gap-2 text-xs"><input type="checkbox" disabled={u.id === me?.id || grant.isPending} checked={u.granted_roles.includes(role)} onChange={(e) => grant.mutate({ id: u.id, roles: e.target.checked ? [...u.granted_roles.filter((r) => r !== 'ADMIN'), role] : u.granted_roles.filter((r) => r !== role && r !== 'ADMIN') })} />{words(role)}</label>)}{u.role === 'ADMIN' && <p className="pt-1 text-[11px] text-slate-500">Administrator workspace is separately controlled.</p>}</div></details> },
             { header: 'State', cell: (u) => <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${u.is_active ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{u.is_active ? 'Active' : 'Inactive'}</span> },
             { header: '', cell: (u) => <span className="flex gap-1"><Button onClick={() => setResetting(u)}>Reset password</Button>{u.id !== me?.id && <Button onClick={() => setToggling(u)}>{u.is_active ? 'Deactivate' : 'Activate'}</Button>}</span> },
           ]} />

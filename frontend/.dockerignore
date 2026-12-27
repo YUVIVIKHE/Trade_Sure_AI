@@ -1,4 +1,8 @@
+.env
+.env.*
+!.env.example
 node_modules
 dist
 test-results
 e2e-results
+playwright-report

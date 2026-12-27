@@ -4,9 +4,11 @@ from sqlalchemy.exc import OperationalError
 from ..core.config import get_settings
 from ..core.context import correlation_id, setup_logging
 from ..core.db import SessionLocal
+from ..extraction import ocr
 from ..services import documents, reconciliation
 
 settings = get_settings()
+ocr.configure(settings.tesseract_cmd, settings.tessdata_prefix, settings.tessdata_best_dir)
 celery = Celery("tradesure", broker=settings.redis_url)
 celery.conf.update(task_acks_late=True, worker_prefetch_multiplier=1, task_ignore_result=True,
                    task_reject_on_worker_lost=True, broker_connection_retry_on_startup=True,
@@ -50,8 +52,8 @@ def enqueue(task, item_id: str) -> bool:
     try:
         task.apply_async(args=(item_id, correlation_id.get()))
         return True
-    except Exception:
+    except Exception as exc:
         import logging
 
-        logging.getLogger(__name__).exception("could not queue task")
+        logging.getLogger(__name__).error("could not queue task: %s", type(exc).__name__)
         return False

@@ -91,5 +91,7 @@ No metrics or alerting are included. Monitor the health endpoints, disk usage of
 
 ## CI
 
-`.github/workflows/ci.yml` runs tests, builds and dependency audits. It has not yet been
-run on GitHub, and it does not deploy.
+`.github/workflows/ci.yml` runs tests, builds and dependency audits; it does not deploy.
+Phase 10 checked [run 51569701635](https://github.com/YUVIVIKHE/Trade_Sure_AI/actions/runs/51569701635)
+at commit `aa9a996`: backend and frontend succeeded, images failed. Local Phase 10
+changes have not run on GitHub. See [Docker verification](DOCKER_CI_VERIFICATION_REPORT.md).

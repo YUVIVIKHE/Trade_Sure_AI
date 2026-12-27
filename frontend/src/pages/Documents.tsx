@@ -139,12 +139,18 @@ export function Documents() {
 
 function Preview({ doc }: { doc: Doc }) {
   const [url, setUrl] = useState<string>()
+  const [error, setError] = useState<string>()
   useEffect(() => {
     let made: string | undefined
+    let active = true
+    setUrl(undefined)
+    setError(undefined)
     api.get(`/documents/${doc.id}/download`, { params: { inline: true }, responseType: 'blob' })
-      .then((r) => { made = URL.createObjectURL(r.data as Blob); setUrl(made) }).catch(() => {})
-    return () => { if (made) URL.revokeObjectURL(made) }
+      .then((r) => { if (active) { made = URL.createObjectURL(r.data as Blob); setUrl(made) } })
+      .catch((e) => { if (active) setError(errorMessage(e)) })
+    return () => { active = false; if (made) URL.revokeObjectURL(made) }
   }, [doc.id])
+  if (error) return <p role="alert">{error}</p>
   return url ? <iframe title={`Preview of ${doc.filename}`} src={url} className="h-[32rem] w-full rounded border" /> : <p className="text-sm text-slate-500">Loading preview…</p>
 }
 

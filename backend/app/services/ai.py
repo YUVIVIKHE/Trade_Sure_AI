@@ -4,13 +4,15 @@ import logging
 import re
 
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..core.config import get_settings
 from ..core.errors import AppError
 from ..engine.normalize import FIELDS
-from ..models import AiAnalysis, Case, User
-from . import audit, knowledge, workflow
+from ..models import AiAnalysis, Case, User, uid
+from . import activity, audit, knowledge, workflow
+from . import agent_investigation
 
 log = logging.getLogger(__name__)
 
@@ -65,7 +67,7 @@ def evidence(db: Session, case: Case) -> tuple[dict, list[dict]]:
         return {k: snapshot.get(k) for k in (*FIELDS, "source_file", "page", "row")}
 
     query = f"{r.status} {r.explanation} {' '.join(d['field'] for d in r.differences)}".replace("_", " ")
-    sources = knowledge.search(db, query)
+    sources = knowledge.search(db, query)["items"]
     data = {"trade_ref": r.trade_ref, "status": r.status, "priority": r.priority,
             "bank_record": trim(r.bank_snapshot), "broker_record": trim(r.broker_snapshot),
             "differences": r.differences, "financial_checks": r.financial_flags,
@@ -111,29 +113,45 @@ def call_model(data: dict) -> Investigation:
     return output
 
 
-def investigate(db: Session, user: User, case_id: str) -> AiAnalysis:
-    if not available():
-        raise AppError(503, "AI_NOT_CONFIGURED",
-                       "AI is not configured. The rule-based explanation remains available.")
+def investigate(db: Session, user: User, case_id: str, idempotency_key: str | None = None) -> AiAnalysis:
     case = workflow.get_case(db, case_id)
-    data, sources = evidence(db, case)
-    try:
-        output = call_model(data)
-    except Exception as exc:
-        log.warning("AI request failed: %s", type(exc).__name__)
-        raise AppError(502, "AI_UNAVAILABLE",
-                       "The AI provider could not be reached. Try again later.") from exc
-    by_id = {s["source_id"]: s for s in sources}
-    result = output.model_dump()
-    result["evidence_fields"] = [f for f in output.evidence_fields if f in FIELDS]
-    result["source_ids_used"] = [i for i in output.source_ids_used if i in by_id]
-    result["unverified_numbers"] = unsupported_numbers(output, data)
-    analysis = AiAnalysis(case_id=case.id, model=provider()[1], output=result,
-                          sources=[{k: s[k] for k in ("source_id", "title", "section")}
-                                   for s in sources], created_by=user.id)
+    run, results = agent_investigation.run_investigation(db, user, case_id, idempotency_key)
+    if not results or run.status in {"FAILED", "CANCELLED", "QUEUED", "RUNNING"}:
+        latest = db.scalar(select(AiAnalysis).where(AiAnalysis.case_id == case_id,
+            AiAnalysis.output["investigation_id"].as_string() == run.id)
+            .order_by(AiAnalysis.created_at.desc()).limit(1))
+        if latest:
+            return latest
+        # An in-flight or cancelled run has no new final analysis record.
+        raise AppError(409, "INVESTIGATION_INCOMPLETE", "Investigation has no completed result yet")
+    # Reuse the existing analysis record consumed by email drafting and case history.
+    # This representation is plainly labeled local and contains no model-generated text.
+    recommendation = run.recommendation or {}
+    finding = recommendation.get("values", {})
+    facts = recommendation.get("verified_facts", [])
+    hypotheses = recommendation.get("hypotheses", [])
+    citations = finding.get("policy_citations", [])
+    result = {
+        "execution_mode": "LOCAL_RULES", "investigation_id": run.id,
+        "issue_summary": case.result.explanation,
+        "detailed_explanation": recommendation.get("summary", "Investigation ended without a recommendation."),
+        "verified_facts": facts, "root_cause_hypotheses": hypotheses,
+        "risk_implications": f"Existing severity: {case.result.priority or 'not assigned'}; deterministic score: {case.result.risk_score}.",
+        "investigation_steps": [a.summary for a in results.values()],
+        "recommended_action": finding.get("recommendation", "Human review is required; no automated action was taken."),
+        "broker_clarification_request": finding.get("recommendation", "Please provide or confirm the missing trade evidence."),
+        "evidence_fields": sorted({e.field for a in results.values() for e in a.evidence if e.field}),
+        "source_ids_used": [s["chunk_id"] for s in citations], "unverified_numbers": [],
+        "agents": {k: v.model_dump(mode="json") for k, v in results.items()},
+        "stale": agent_investigation.current_hash(db, case_id) != run.evidence_hash,
+        "status": run.status,
+    }
+    source_rows = [{"source_id": s["chunk_id"], "title": s["document_title"],
+                    "section": s["source_location"], "document_id": s["document_id"],
+                    "document_version": s["document_version"]} for s in citations]
+    analysis = AiAnalysis(case_id=case.id, model="local-rules/seven-agent-v1", output=result,
+                          sources=source_rows, created_by=user.id)
     db.add(analysis)
-    workflow.event(db, case, user, "AI", "AI investigation generated")
     db.flush()
-    audit.record(db, user, "ai.investigate", "exception", case.id, model=analysis.model)
     db.commit()
     return analysis

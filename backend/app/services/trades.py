@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from ..core.errors import conflict, invalid, not_found
 from ..engine.normalize import FIELDS, VALID, normalize
 from ..models import Result, Trade, TradeCorrection, User
-from . import audit, documents
+from . import activity, audit, documents
 
 
 def get_locked(db: Session, trade_id: str) -> Trade:
@@ -43,6 +43,7 @@ def apply_changes(db: Session, trade: Trade, changes: dict, reason: str, user: U
     values = validate_changes(db, trade, changes or {"trade_ref": before["trade_ref"]})
     for name, value in values.items():
         setattr(trade, name, value)
+    trade.revision = (trade.revision or 1) + 1
     after = documents.canonical_values(trade)
     for name in FIELDS:
         if before[name] != after[name]:
@@ -62,6 +63,11 @@ def review(db: Session, user: User, trade_id: str, changes: dict, reason: str) -
         raise conflict("This record has been reconciled. Request an amendment on the exception "
                        "so a second person can approve it.", "APPROVAL_REQUIRED")
     apply_changes(db, trade, changes, reason, user, "REVIEW")
+    activity.emit(db, document_id=trade.document_id, actor_id=user.id, stage="EXTRACTION_REVIEW",
+                  event_type="EXTRACTION_REVIEWED", status="DONE",
+                  message=f"Trade row {trade.row_no + 1} reviewed",
+                  dedup_key=f"trade:{trade.id}:revision:{trade.revision}:reviewed",
+                  related_type="trade", related_id=trade.id)
     audit.record(db, user, "trade.review", "trade", trade.id, changes=changes, reason=reason)
     db.commit()
     return trade

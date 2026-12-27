@@ -1,5 +1,6 @@
 import os
 import tempfile
+import time
 
 # must be set before the application is imported
 os.environ.update({
@@ -24,6 +25,45 @@ FIXTURES = Path(__file__).parent / "fixtures"
 BACKEND = Path(__file__).parents[1]
 
 
+class TestDatabaseLock:
+    """Serialize processes that share the explicitly designated disposable test DB."""
+    def __init__(self, database_name: str):
+        self.path = Path(tempfile.gettempdir()) / f"tradesure-{database_name}.pytest.lock"
+        self.handle = None
+
+    def __enter__(self):
+        self.handle = self.path.open("a+b")
+        if self.path.stat().st_size == 0:
+            self.handle.write(b"0")
+            self.handle.flush()
+        while True:
+            try:
+                self.handle.seek(0)
+                if os.name == "nt":
+                    import msvcrt
+
+                    msvcrt.locking(self.handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(self.handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except (OSError, BlockingIOError):
+                time.sleep(0.25)
+
+    def __exit__(self, *_exc):
+        self.handle.seek(0)
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(self.handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(self.handle.fileno(), fcntl.LOCK_UN)
+        self.handle.close()
+
+
 @pytest.fixture(scope="session")
 def database():
     from alembic.config import Config
@@ -31,13 +71,17 @@ def database():
     from alembic import command
     from app.core.db import engine
 
-    with engine.begin() as connection:
-        assert connection.engine.url.database.endswith("_test"), "refusing to wipe a non-test db"
-        connection.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
-    config = Config(str(BACKEND / "alembic.ini"))
-    config.set_main_option("script_location", str(BACKEND / "alembic"))
-    command.upgrade(config, "head")
-    return engine
+    expected = os.environ.get("TEST_DATABASE_NAME", "phase10_1_test")
+    actual = engine.url.database
+    assert actual == expected and actual.endswith("_test"), (
+        f"refusing cleanup: configured DB {actual!r} does not match explicit test DB {expected!r}")
+    with TestDatabaseLock(expected):
+        with engine.begin() as connection:
+            connection.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
+        config = Config(str(BACKEND / "alembic.ini"))
+        config.set_main_option("script_location", str(BACKEND / "alembic"))
+        command.upgrade(config, "head")
+        yield engine
 
 
 @pytest.fixture

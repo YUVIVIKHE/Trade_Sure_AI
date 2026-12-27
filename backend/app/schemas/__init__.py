@@ -27,6 +27,17 @@ class UserUpdate(In):
     password: str | None = Field(default=None, min_length=12, max_length=200)
 
 
+class WorkspaceSelect(In):
+    role: Literal["ADMIN", "TRADE_OPERATIONS", "RECONCILIATION_SPECIALIST",
+                  "EXCEPTION_INVESTIGATOR", "SUPERVISOR", "AUDITOR"]
+
+
+class RoleGrantsUpdate(In):
+    roles: list[Literal["TRADE_OPERATIONS", "RECONCILIATION_SPECIALIST",
+                        "EXCEPTION_INVESTIGATOR", "SUPERVISOR", "AUDITOR"]] = Field(
+                            max_length=6)
+
+
 class RolePermissions(In):
     permissions: list[str]
 
@@ -70,6 +81,12 @@ class ApprovalCreate(In):
     case_id: str
     kind: str
     payload: dict[str, Any] = Field(default_factory=dict)
+    reason: str = Field(min_length=3, max_length=2000)
+
+
+class AmendmentCreate(In):
+    document_id: str
+    source_trade_id: str
     reason: str = Field(min_length=3, max_length=2000)
 
 

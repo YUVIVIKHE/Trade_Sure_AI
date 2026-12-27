@@ -8,7 +8,7 @@ from ..core.errors import conflict, invalid, not_found
 from ..engine import matching
 from ..engine.rules import RuleConfig
 from ..models import Batch, Case, CaseEvent, Document, Result, RuleSet, Trade, User, now
-from . import audit, documents, jobs
+from . import activity, audit, documents, jobs
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +63,10 @@ def create_batch(db: Session, user: User, name: str, inbound_ids: list[str],
                   idempotency_key=f"{user.id}:{key}" if key else None, created_by=user.id)
     db.add(batch)
     db.flush()
+    activity.emit(db, batch_id=batch.id, actor_id=user.id, stage="MATCHING",
+                  event_type="MATCHING_QUEUED", status="QUEUED",
+                  message="Deterministic reconciliation queued",
+                  dedup_key=f"batch:{batch.id}:queued", related_type="batch", related_id=batch.id)
     audit.record(db, user, "reconciliation.create", "batch", batch.id, inbound=inbound_ids,
                  outbound=outbound_ids, rule_version=rules.version)
     db.commit()
@@ -90,6 +94,10 @@ def run(db: Session, batch_id: str) -> None:
         db.rollback()
         return
     batch.status, batch.started_at = "RUNNING", now()
+    activity.emit(db, batch_id=batch.id, stage="MATCHING", event_type="MATCHING_STARTED",
+                  status="RUNNING", message="Deterministic matching started",
+                  dedup_key=f"batch:{batch.id}:started", related_type="batch", related_id=batch.id)
+    activity.transition(db, f"batch:{batch.id}:queued", "DONE", "Deterministic matching started")
     db.commit()
     try:
         trades: dict[str, Trade] = {}
@@ -124,6 +132,12 @@ def run(db: Session, batch_id: str) -> None:
                 explanation=item.explanation, suggested_action=item.suggested_action,
                 related_trade_ids=item.related_ids)
             db.add(row)
+            if bank and broker:
+                activity.emit(db, batch_id=batch.id, stage="OMS_SELECTION",
+                              event_type="CANDIDATE_IDENTIFIED", status="DONE",
+                              message=f"Internal and broker source records identified for {item.trade_ref}",
+                              dedup_key=f"result:{row.id}:candidate-identified",
+                              related_type="result", related_id=row.id)
             if item.status != matching.MATCHED:
                 db.flush()
                 case = Case(result_id=row.id)
@@ -131,15 +145,41 @@ def run(db: Session, batch_id: str) -> None:
                 db.flush()
                 db.add(CaseEvent(case_id=case.id, kind="CREATED",
                                  message=f"{item.status}: {item.explanation}"))
+                activity.emit(db, batch_id=batch.id, case_id=case.id, stage="EXCEPTION",
+                              event_type="DISCREPANCY_DETECTED", status="DONE",
+                              message=f"Deterministic checks found {item.status} for {item.trade_ref}",
+                              dedup_key=f"result:{row.id}:discrepancy-detected",
+                              related_type="result", related_id=row.id)
+                activity.emit(db, batch_id=batch.id, case_id=case.id, stage="EXCEPTION",
+                              event_type="EXCEPTION_CREATED", status="DONE",
+                              message=f"Exception created for {item.trade_ref}: {item.status}",
+                              dedup_key=f"result:{row.id}:exception-created",
+                              related_type="result", related_id=row.id)
+            else:
+                activity.emit(db, batch_id=batch.id, stage="MATCHING",
+                              event_type="MATCHING_COMPLETED", status="DONE",
+                              message=f"Trade {item.trade_ref} matched",
+                              dedup_key=f"batch:{batch.id}:result:{position}:matched",
+                              related_type="result", related_id=row.id)
         batch.summary = matching.summarize(results, len(sides["inbound"]), len(sides["outbound"]))
         batch.status, batch.completed_at, batch.error = "COMPLETED", now(), None
+        activity.transition(db, f"batch:{batch.id}:started", "DONE",
+                            "Deterministic matching completed")
+        activity.emit(db, batch_id=batch.id, stage="RECONCILIATION", event_type="BATCH_COMPLETED",
+                      status="DONE", message="Reconciliation batch completed",
+                      dedup_key=f"batch:{batch.id}:completed", related_type="batch", related_id=batch.id)
         audit.record(db, None, "reconciliation.completed", "batch", batch.id, summary=batch.summary)
         db.commit()
-    except Exception:
+    except Exception as exc:
         db.rollback()
-        log.exception("reconciliation failed", extra={"fields": {"batch_id": batch_id}})
+        log.error("reconciliation failed", extra={"fields": {
+            "batch_id": batch_id, "exception_type": type(exc).__name__}})
         failed = db.get(Batch, batch_id)
         failed.status, failed.error = "FAILED", "Reconciliation failed. No results were saved."
+        activity.transition(db, f"batch:{failed.id}:started", "FAILED", failed.error)
+        activity.emit(db, batch_id=failed.id, stage="MATCHING", event_type="BATCH_FAILED",
+                      status="FAILED", message=failed.error,
+                      dedup_key=f"batch:{failed.id}:failed", related_type="batch", related_id=failed.id)
         audit.record(db, None, "reconciliation.failed", "batch", batch_id)
         db.commit()
 

@@ -12,7 +12,7 @@ from ..engine.normalize import DECIMAL_FIELDS, FIELDS
 from ..extraction.pipeline import BANK_RECORD, BROKER_CONFIRMATION, SUPPORTING, classify, standardize
 from ..extraction.readers import ExtractionError, check_content, extract
 from ..models import Broker, Document, ProcessingJob, Trade, User, now, uid
-from . import audit, jobs
+from . import activity, audit, jobs
 from .storage import storage
 
 log = logging.getLogger(__name__)
@@ -57,6 +57,14 @@ def create(db: Session, user: User, filename: str, data: bytes, declared_type: s
     document.storage_key = f"documents/{document.id}.{extension}"
     storage().put(document.storage_key, data)
     db.add(document)
+    activity.emit(db, document_id=document.id, actor_id=user.id, stage="UPLOAD",
+                  event_type="UPLOAD_RECEIVED", status="DONE", message="Document upload validated and stored",
+                  dedup_key=f"document:{document.id}:uploaded", related_type="document",
+                  related_id=document.id)
+    activity.emit(db, document_id=document.id, actor_id=user.id, stage="PROCESSING",
+                  event_type="PROCESSING_QUEUED", status="QUEUED", message="Document processing queued",
+                  dedup_key=f"document:{document.id}:queued", related_type="document",
+                  related_id=document.id)
     audit.record(db, user, "document.upload", "document", document.id, filename=name, sha256=digest)
     try:
         db.commit()
@@ -76,8 +84,14 @@ def process(db: Session, document_id: str) -> None:
     document.status, document.error = "PROCESSING", None
     document.attempts += 1
     document.started_at = now()
-    db.commit()
     attempt = document.attempts
+    activity.emit(db, document_id=document.id, stage="PROCESSING", event_type="PROCESSING_STARTED",
+                  status="RUNNING", message="Document processing started",
+                  dedup_key=f"document:{document.id}:attempt:{attempt}:started",
+                  related_type="document", related_id=document.id, attempt=attempt)
+    activity.transition(db, f"document:{document.id}:queued", "DONE",
+                        "Document processing started")
+    db.commit()
     stage = "READ"
 
     def step(name: str, message: str = "", status: str = "DONE"):
@@ -91,6 +105,13 @@ def process(db: Session, document_id: str) -> None:
         if document.declared_type == SUPPORTING:
             document.doc_type, document.status = SUPPORTING, "EXTRACTED"
             step("CLASSIFY", "Stored as supporting documentation; no trades extracted")
+            activity.emit(db, document_id=document.id, stage="EXTRACTION",
+                          event_type="EXTRACTION_COMPLETED", status="DONE",
+                          message="Supporting document validated and stored",
+                          dedup_key=f"document:{document.id}:attempt:{attempt}:completed",
+                          related_type="document", related_id=document.id, attempt=attempt)
+            activity.transition(db, f"document:{document.id}:attempt:{attempt}:started", "DONE")
+            db.commit()
             return
         stage = "EXTRACT"
         extraction = extract(document.extension, data)
@@ -138,6 +159,16 @@ def process(db: Session, document_id: str) -> None:
                              status="DONE",
                              message=f"{len(extraction.records)} records, {flagged} need attention"))
         step("STORE", document.status)
+        activity.emit(db, document_id=document.id, stage="EXTRACTION",
+                      event_type="EXTRACTION_REVIEW_REQUIRED" if flagged else "EXTRACTION_COMPLETED",
+                      status="WAITING_INPUT" if flagged or not doc_type else "DONE",
+                      message=(f"{len(extraction.records)} extracted rows; {flagged} require review"
+                               if flagged else f"{len(extraction.records)} rows extracted"),
+                      dedup_key=f"document:{document.id}:attempt:{attempt}:completed",
+                      related_type="document", related_id=document.id, attempt=attempt,
+                      details={"record_count": len(extraction.records), "review_count": flagged})
+        activity.transition(db, f"document:{document.id}:attempt:{attempt}:started", "DONE")
+        db.commit()
     except ExtractionError as exc:
         db.rollback()
         _fail(db, document_id, attempt, stage, str(exc))
@@ -145,6 +176,8 @@ def process(db: Session, document_id: str) -> None:
         db.rollback()
         # back to QUEUED so the worker's retry can pick it up
         db.get(Document, document_id).status = "QUEUED"
+        activity.transition(db, f"document:{document_id}:attempt:{attempt}:started", "RETRYING",
+                            "Document processing failed transiently; retry is queued")
         db.commit()
         raise
 
@@ -154,6 +187,12 @@ def _fail(db: Session, document_id: str, attempt: int, stage: str, message: str)
     document.status, document.error = "FAILED", message
     db.add(ProcessingJob(document_id=document_id, attempt=attempt, stage=stage, status="FAILED",
                          message=message))
+    activity.emit(db, document_id=document_id, stage="PROCESSING", event_type="PROCESSING_FAILED",
+                  status="FAILED", message=message,
+                  dedup_key=f"document:{document_id}:attempt:{attempt}:failed",
+                  related_type="document", related_id=document_id, attempt=attempt)
+    activity.transition(db, f"document:{document_id}:queued", "FAILED", message)
+    activity.transition(db, f"document:{document_id}:attempt:{attempt}:started", "FAILED", message)
     audit.record(db, None, "document.failed", "document", document_id, stage=stage, error=message)
     db.commit()
 

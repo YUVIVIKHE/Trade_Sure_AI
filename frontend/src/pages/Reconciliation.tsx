@@ -92,7 +92,7 @@ export function ResultsTable({ batchId, exceptionsOnly = false }: { batchId: str
   const side = (key: 'quantity' | 'price' | 'trade_value', header: string, which: 'bank_snapshot' | 'broker_snapshot'): Column<Result> =>
     ({ header, right: true, cell: (r) => money(r[which]?.[key]) })
   const columns: Column<Result>[] = [
-    { header: 'Trade ref', sort: 'trade_ref', cell: (r) => (r.case_id ? <Link className="font-medium link" to={`/exceptions/${r.case_id}`}>{r.trade_ref}</Link> : <span className="font-medium">{r.trade_ref}</span>) },
+    { header: 'Trade ref', sort: 'trade_ref', cell: (r) => <span className="inline-flex flex-wrap items-center gap-x-2"><span className="font-medium">{r.trade_ref}</span>{r.case_id && <Link className="link text-xs" to={`/exceptions/${r.case_id}`}>Exception</Link>}<Link className="link text-xs" to={`/passports/${r.id}`}>Passport</Link></span> },
     { header: 'Stock', sort: 'stock', cell: (r) => r.stock },
     { header: 'Status', sort: 'status', cell: (r) => <Badge value={r.status} /> },
     { header: 'Mismatched fields', cell: (r) => r.differences.map((d) => words(d.field)).join(', ') || '—' },
@@ -186,7 +186,7 @@ export function Reconciliation() {
           <>
             <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
               <label className="text-sm font-medium" htmlFor="batch">Showing run</label>
-              <select id="batch" className="input w-auto" value={selected.id} onChange={(e) => setParams({ batch: e.target.value })}>
+              <select id="batch" className="input w-auto min-w-0 max-w-full" value={selected.id} onChange={(e) => setParams({ batch: e.target.value })}>
                 {batches.data!.items.map((b) => <option key={b.id} value={b.id}>{b.name} · {when(b.created_at)}</option>)}
               </select>
               <Badge value={selected.status} /><span className="text-sm text-slate-500">rules v{selected.rule_version}</span>
@@ -220,7 +220,7 @@ export function Reports() {
   return (
     <>
       <PageTitle title="Reports" hint="Generated from stored results, so any run can be reproduced">
-        {done.length > 0 && <select aria-label="Run" className="input !w-auto" value={batch?.id} onChange={(e) => setChosen(e.target.value)}>{done.map((b) => <option key={b.id} value={b.id}>{b.name} · {when(b.created_at)}</option>)}</select>}
+        {done.length > 0 && <select aria-label="Run" className="input !w-auto min-w-0 max-w-full" value={batch?.id} onChange={(e) => setChosen(e.target.value)}>{done.map((b) => <option key={b.id} value={b.id}>{b.name} · {when(b.created_at)}</option>)}</select>}
       </PageTitle>
       <State loading={batches.isLoading} error={batches.error} empty={!batch && 'No completed runs to report on.'}>
         {batch?.summary && (

@@ -62,8 +62,8 @@ export function Button({ variant = 'secondary', busy, className = '', children, 
 
 const TONES: Record<string, string> = {
   MATCHED: 'emerald', COMPLETED: 'emerald', EXTRACTED: 'emerald', RESOLVED: 'emerald', APPROVED: 'emerald', VALID: 'emerald', SENT: 'emerald',
-  MISMATCH: 'red', HIGH: 'red', FAILED: 'red', INVALID: 'red', REJECTED: 'red', MISSING_IN_BANK: 'red', MISSING_FROM_BROKER: 'red', PROCESSING_ERROR: 'red',
-  MEDIUM: 'amber', PENDING: 'amber', PENDING_REVIEW: 'amber', PENDING_APPROVAL: 'amber', PENDING_BROKER: 'amber', NEEDS_REVIEW: 'amber', NEEDS_CLASSIFICATION: 'amber',
+  MISMATCH: 'red', HIGH: 'red', FAILED: 'red', REVERIFICATION_FAILED: 'red', STALE: 'red', INVALID: 'red', REJECTED: 'red', MISSING_IN_BANK: 'red', MISSING_FROM_BROKER: 'red', PROCESSING_ERROR: 'red',
+  MEDIUM: 'amber', PENDING: 'amber', PENDING_REVIEW: 'amber', PENDING_APPROVAL: 'amber', REVERIFICATION_PENDING: 'amber', ACCEPTED_UNRESOLVED: 'amber', PENDING_BROKER: 'amber', NEEDS_REVIEW: 'amber', NEEDS_CLASSIFICATION: 'amber',
   QUEUED: 'blue', PROCESSING: 'blue', RUNNING: 'blue', IN_PROGRESS: 'blue', ASSIGNED: 'blue', OPEN: 'blue',
 }
 const BADGE: Record<string, string> = {
@@ -87,7 +87,7 @@ export function PageTitle({ title, hint, children }: { title: string; hint?: str
           {hint && <p className="mt-0.5 text-sm text-slate-500">{hint}</p>}
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-2">{children}</div>
+      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{children}</div>
     </header>
   )
 }

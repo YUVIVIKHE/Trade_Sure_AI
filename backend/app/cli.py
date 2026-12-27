@@ -1,4 +1,4 @@
-"""python -m app.cli create-admin | seed-demo"""
+"""python -m app.cli create-admin | seed-demo | seed-knowledge-demo | evaluate-knowledge"""
 import getpass
 import os
 import sys
@@ -37,6 +37,18 @@ def main(command: str) -> None:
                     print("created", email)
             if not db.scalar(select(Broker).where(Broker.name == "Sample Broker Alpha")):
                 db.add(Broker(name="Sample Broker Alpha", email="confirm@broker.example", aliases=[]))
+        elif command == "seed-knowledge-demo":
+            if get_settings().environment == "production":
+                sys.exit("Fictional demo knowledge is not allowed in production")
+            from .knowledge_demo import seed
+
+            print(seed(db))
+        elif command == "evaluate-knowledge":
+            import json
+
+            from .rag_evaluation import evaluate
+
+            print(json.dumps(evaluate(db), indent=2))
         elif command != "init":
             sys.exit(__doc__)
         db.commit()

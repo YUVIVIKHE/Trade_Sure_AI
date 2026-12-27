@@ -8,9 +8,9 @@ from sqlalchemy.orm import Session
 
 from ..core.db import get_db
 from ..core.errors import invalid, not_found
-from ..models import Batch, Case, Result
+from ..models import Batch, Case, Result, uid
 from ..schemas import BatchCreate
-from ..services import audit, reconciliation, reports
+from ..services import activity, audit, reconciliation, reports
 from ..workers.celery_app import enqueue, run_batch
 from .deps import Page, require
 from .serialize import names, row
@@ -28,6 +28,11 @@ def _batch(db: Session, batch_id: str | None) -> Batch:
 def _queue(db: Session, batch: Batch) -> None:
     if not enqueue(run_batch, batch.id):
         batch.status, batch.error = "FAILED", "The processing queue is unavailable. Retry later."
+        activity.transition(db, f"batch:{batch.id}:queued", "FAILED", batch.error)
+        activity.emit(db, batch_id=batch.id, actor_id=batch.created_by, stage="MATCHING",
+                      event_type="BATCH_FAILED", status="FAILED", message=batch.error,
+                      dedup_key=f"batch:{batch.id}:queue-failed", related_type="batch",
+                      related_id=batch.id)
         db.commit()
     db.refresh(batch)
 
@@ -71,8 +76,12 @@ class Filters:
 
 
 def result_dict(r: Result, case: Case | None = None) -> dict:
+    verification = (case.reverification or {}) if case else {}
     return {**row(r), "case_id": case.id if case else None,
-            "case_status": case.status if case else None}
+            "case_status": case.status if case else None,
+            "workflow_status": case.status if case else ("RECONCILED" if r.status == "MATCHED" else "OPEN"),
+            "latest_verified_exposure": verification.get("exposure"),
+            "latest_verification_status": verification.get("state")}
 
 
 def _with_cases(db: Session, items: list[dict]) -> list[dict]:
@@ -80,7 +89,12 @@ def _with_cases(db: Session, items: list[dict]) -> list[dict]:
         select(Case).where(Case.result_id.in_([i["id"] for i in items])))}
     for item in items:
         case = cases.get(item["id"])
+        verification = (case.reverification or {}) if case else {}
         item["case_id"], item["case_status"] = (case.id, case.status) if case else (None, None)
+        item["workflow_status"] = case.status if case else (
+            "RECONCILED" if item["status"] == "MATCHED" else "OPEN")
+        item["latest_verified_exposure"] = verification.get("exposure")
+        item["latest_verification_status"] = verification.get("state")
     return items
 
 
@@ -150,9 +164,14 @@ def summary(batch_id: str | None = None, user=Depends(require("reports:read")),
     batch = db.get(Batch, batch_id) if batch_id else reconciliation.latest_completed(db)
     trend = db.scalars(select(Batch).where(Batch.status == "COMPLETED")
                        .order_by(Batch.created_at.desc()).limit(12)).all()
+    workflow_counts = {}
+    if batch:
+        for case in db.scalars(select(Case).join(Result).where(Result.batch_id == batch.id)):
+            workflow_counts[case.status] = workflow_counts.get(case.status, 0) + 1
     return {
         "batch": row(batch, "rule_snapshot") if batch else None,
         "summary": batch.summary if batch else None,
+        "workflow_counts": workflow_counts,
         "insights": _insights(db, batch) if batch and batch.summary else None,
         "trend": [{"batch_id": b.id, "name": b.name, "at": b.created_at.isoformat(),
                    **{k: b.summary["counts"][k] for k in ("MATCHED", "MISMATCH")},
@@ -165,7 +184,9 @@ def summary(batch_id: str | None = None, user=Depends(require("reports:read")),
 def reconciliation_report(batch_id: str | None = None, filters: Filters = Depends(),
                           user=Depends(require("reports:read")), db: Session = Depends(get_db)):
     batch = _batch(db, batch_id)
-    return {"batch": row(batch), "results": [row(r) for r in _filtered(db, batch, filters)]}
+    items = [result_dict(r) for r in _filtered(db, batch, filters)]
+    _with_cases(db, items)
+    return {"batch": row(batch), "results": items}
 
 
 @router.get("/reports/exceptions")
@@ -174,7 +195,7 @@ def exception_report(batch_id: str | None = None, filters: Filters = Depends(),
     batch = _batch(db, batch_id)
     filters.exceptions_only = True
     return {"batch": row(batch),
-            "results": _with_cases(db, [row(r) for r in _filtered(db, batch, filters)])}
+            "results": _with_cases(db, [result_dict(r) for r in _filtered(db, batch, filters)])}
 
 
 @router.get("/reports/export")
@@ -184,17 +205,25 @@ def export(format: str = "xlsx", batch_id: str | None = None, filters: Filters =
     if batch.status != "COMPLETED":
         raise invalid("Only completed batches can be exported")
     items = _filtered(db, batch, filters)
+    cases = {case.result_id: case for case in db.scalars(
+        select(Case).where(Case.result_id.in_([item.id for item in items])))}
     title = "Exception report" if filters.exceptions_only else "Reconciliation report"
     if format == "xlsx":
-        data, media = reports.xlsx(batch, items), (
+        data, media = reports.xlsx(batch, items, cases), (
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     elif format == "csv":
-        data, media = reports.csv_bytes(items), "text/csv; charset=utf-8"
+        data, media = reports.csv_bytes(items, cases), "text/csv; charset=utf-8"
     elif format == "pdf":
-        data, media = reports.pdf(batch, items, f"{title}: {batch.name}"), "application/pdf"
+        data, media = reports.pdf(batch, items, f"{title}: {batch.name}", cases), "application/pdf"
     else:
         raise invalid("format must be xlsx, csv or pdf")
     audit.record(db, user, "report.export", "batch", batch.id, format=format, rows=len(items))
+    activity.emit(db, batch_id=batch.id, actor_id=user.id, stage="REPORT",
+                  event_type="REPORT_GENERATED", status="DONE",
+                  message=f"{title} generated in {format.upper()} format",
+                  dedup_key=f"report:{uid()}",
+                  related_type="batch", related_id=batch.id,
+                  details={"format": format, "row_count": len(items)})
     db.commit()
     name = f"tradesure_{batch.created_at:%Y%m%d_%H%M}.{format}"
     return Response(data, media_type=media,

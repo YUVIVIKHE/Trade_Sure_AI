@@ -25,21 +25,29 @@ def verify_password(password: str, password_hash: str | None) -> bool:
         return False
 
 
-def access_token(user_id: str) -> str:
+def access_token(user_id: str, session_id: str | None = None) -> str:
     s = get_settings()
     issued = now()
-    return jwt.encode({"sub": user_id, "iat": issued, "jti": uid(), "typ": "access",
-                       "exp": issued + timedelta(minutes=s.access_token_minutes)},
+    claims = {"sub": user_id, "iat": issued, "jti": uid(), "typ": "access",
+              "exp": issued + timedelta(minutes=s.access_token_minutes)}
+    if session_id:
+        claims["sid"] = session_id
+    return jwt.encode(claims,
                       s.secret_key, algorithm="HS256")
 
 
 def read_access_token(token: str) -> str | None:
+    claims = read_access_claims(token)
+    return claims["sub"] if claims else None
+
+
+def read_access_claims(token: str) -> dict | None:
     try:
         claims = jwt.decode(token, get_settings().secret_key, algorithms=["HS256"],
                             options={"require": ["exp", "sub", "typ"]})
     except jwt.PyJWTError:
         return None
-    return claims["sub"] if claims["typ"] == "access" else None
+    return claims if claims["typ"] == "access" else None
 
 
 def new_refresh_token() -> tuple[str, str]:
