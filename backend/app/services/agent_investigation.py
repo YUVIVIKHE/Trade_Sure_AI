@@ -250,7 +250,7 @@ def current_hash(db: Session, case_id: str) -> str:
 
 def _refs(result_id: str, fields=(), trade_ids=(), snapshots=()):
     refs = [EvidenceRef(source_id=result_id, source_type="reconciliation_result", field=f) for f in fields]
-    refs += [EvidenceRef(source_id=t, source_type="trade", version=1) for t in trade_ids]
+    refs += [EvidenceRef(source_id=t, source_type="trade", version=1) for t in trade_ids if t]
     for source in snapshots:
         if source and source.get("document_id"):
             refs.append(EvidenceRef(source_id=source["document_id"], source_type="document",

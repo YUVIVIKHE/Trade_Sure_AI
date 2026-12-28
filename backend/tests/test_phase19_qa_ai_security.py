@@ -130,6 +130,33 @@ def test_unauthorized_role_switch_is_rejected(sign_in):
     assert denied.status_code == 403
 
 
+def test_one_sided_missing_trade_investigation_skips_null_refs(sign_in):
+    ops = sign_in("operations")
+    broker_csv = (
+        b"Trade ID,Stock,ISIN,Side,Quantity,Price,Currency,Trade Date,Counterparty\n"
+        b"TRD-M1,TCS,INE467B01029,BUY,10,1500,INR,2026-12-20,Alpha\n"
+    )
+    bank_csv = (
+        b"Trade ID,Stock,ISIN,Side,Quantity,Price,Currency,Trade Date,Counterparty\n"
+        b"TRD-M2,INFY,INE009A01021,BUY,10,1600,INR,2026-12-20,Alpha\n"
+    )
+    d1 = ops.post("/documents/upload", files={"file": ("b.csv", broker_csv)},
+                  data={"doc_type": "BROKER_CONFIRMATION"}).json()
+    d2 = ops.post("/documents/upload", files={"file": ("k.csv", bank_csv)},
+                  data={"doc_type": "BANK_RECORD"}).json()
+    batch = ops.post("/reconciliation/batches", json={
+        "name": "One-sided", "inbound_document_ids": [d1["id"]], "outbound_document_ids": [d2["id"]],
+    }).json()
+    excs = ops.get("/exceptions", params={"batch_id": batch["id"]}).json()["items"]
+    assert len(excs) == 2
+    for item in excs:
+        res = ops.post("/ai/investigate", json={"case_id": item["id"]},
+                       headers={"Idempotency-Key": f"one-sided-{item['id']}"})
+        assert res.status_code == 201, res.text
+        agents = res.json()["output"]["agents"]
+        assert all(a["status"] != "FAILED" for a in agents.values())
+
+
 def test_synthetic_benchmark_reports_zero_false_reconciliation():
     report = run_benchmarks()
     assert report["standard_matching_accuracy"] == 1.0
