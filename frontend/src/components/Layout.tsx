@@ -32,6 +32,34 @@ const GROUPS: [string, string[]][] = [
   ['Administration', ['/audit', '/brokers', '/users', '/settings']],
 ]
 
+// Role-tailored sidebar visibility (UX only; backend permissions & route guards enforce security).
+const WORKSPACE_NAV: Record<string, Set<string>> = {
+  RECONCILIATION_SPECIALIST: new Set([
+    '/', '/activity', '/reports', '/intelligence',
+    '/documents', '/trades', '/bulk-jobs',
+    '/reconciliation', '/settlement', '/risk', '/passports', '/exceptions',
+    '/settings',
+  ]),
+  EXCEPTION_INVESTIGATOR: new Set([
+    '/', '/activity', '/reports', '/intelligence',
+    '/documents',
+    '/settlement', '/risk', '/passports', '/exceptions', '/ai', '/knowledge',
+    '/tickets', '/emails', '/broker-comms', '/approvals',
+    '/settings',
+  ]),
+  SUPERVISOR: new Set([
+    '/', '/activity', '/reports', '/intelligence',
+    '/approvals', '/settlement', '/broker-comms', '/knowledge',
+    '/exceptions', '/passports',
+    '/settings',
+  ]),
+  AUDITOR: new Set([
+    '/', '/activity', '/reports', '/intelligence',
+    '/documents', '/reconciliation', '/settlement', '/risk', '/passports', '/exceptions', '/knowledge',
+    '/audit', '/settings',
+  ]),
+}
+
 export default function Layout() {
   const { user, can, signOut, selectRole } = useAuth()
   const [open, setOpen] = useState(false)
@@ -58,7 +86,11 @@ export default function Layout() {
         </div>
         <nav aria-label="Main" className={`${open ? 'block' : 'hidden'} no-scrollbar flex-1 overflow-y-auto px-3 pb-4 lg:block`}>
           {GROUPS.map(([group, paths]) => {
-            const items = paths.map((path) => NAV.find(([to]) => to === path)!).filter(([, , p]) => !p || can(p))
+            const allowed = user?.active_role ? WORKSPACE_NAV[user.active_role] : undefined
+            const items = paths
+              .filter((path) => !allowed || allowed.has(path))
+              .map((path) => NAV.find(([to]) => to === path)!)
+              .filter(([, , p]) => !p || can(p))
             if (!items.length) return null
             return (
               <div key={group} className="mt-4 first:mt-1">

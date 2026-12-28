@@ -5,6 +5,7 @@ import type { ReactNode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Toaster } from '../components/ui'
+import Layout from '../components/Layout'
 import * as apiModule from '../lib/api'
 import { AuthContext } from '../lib/auth'
 import { BulkJobsPage, HistoryPage } from '../pages/Analytics'
@@ -267,5 +268,46 @@ describe('Phase 18 BulkJobsPage, HistoryPage & GROUPED toggle', () => {
       expect.objectContaining({ matching_mode: 'GROUPED' }),
       expect.anything(),
     ))
+  })
+})
+
+describe('Role-tailored sidebar navigation', () => {
+  const showRole = (active_role: string, permissions: string[]) => {
+    const user = {
+      id: 'u1', email: 'u@example.com', full_name: 'Role User', role: active_role,
+      active_role, roles: [{ name: active_role, label: active_role }], permissions,
+    }
+    return render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <Toaster>
+          <AuthContext.Provider value={{
+            user, ready: true, selectionRequired: false,
+            can: (p) => permissions.includes(p),
+            signIn: vi.fn(), selectRole: vi.fn(), signOut: vi.fn(),
+          }}>
+            <MemoryRouter><Routes><Route element={<Layout />}><Route index element={<p>home</p>} /></Route></Routes></MemoryRouter>
+          </AuthContext.Provider>
+        </Toaster>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('shows focused approval queue for SUPERVISOR', () => {
+    showRole('SUPERVISOR', ['documents:read', 'exceptions:read', 'approvals:decide', 'reports:read', 'reports:export', 'knowledge:approve'])
+    expect(screen.getByRole('link', { name: 'Approvals' })).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Settlement Validation' })).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Broker Comms' })).toBeVisible()
+    expect(screen.queryByRole('link', { name: 'Bulk Import Jobs' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Email Drafts' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'AI Investigation' })).toBeNull()
+  })
+
+  it('shows audit and read-only oversight for AUDITOR', () => {
+    showRole('AUDITOR', ['documents:read', 'exceptions:read', 'audit:read', 'reports:read', 'reports:export'])
+    expect(screen.getByRole('link', { name: 'Audit Logs' })).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Trade Passports' })).toBeVisible()
+    expect(screen.queryByRole('link', { name: 'Approvals' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Tickets' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Document Upload' })).toBeNull()
   })
 })
