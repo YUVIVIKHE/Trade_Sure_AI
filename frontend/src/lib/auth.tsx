@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { useNavigate } from 'react-router-dom'
 import * as client from './api'
 
 type Auth = {
@@ -19,11 +20,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false)
   const [selectionRequired, setSelectionRequired] = useState(false)
   const queries = useQueryClient()
+  const navigate = useNavigate()
 
   useEffect(() => {
-    client.onSessionLost(() => { queries.clear(); setUser(null); setSelectionRequired(false) })
+    client.onSessionLost(() => {
+      queries.clear()
+      setUser(null)
+      setSelectionRequired(false)
+      navigate('/', { replace: true })
+    })
     client.refreshSession().then((s) => { setUser(s.user); setSelectionRequired(!s.user.active_role) }).catch(() => {}).finally(() => setReady(true))
-  }, [queries])
+  }, [queries, navigate])
 
   const value: Auth = {
     user,
@@ -32,8 +39,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     selectionRequired,
     signIn: async (email, password) => {
       const session = await client.login(email, password)
+      queries.clear()
       setUser(session.user)
       setSelectionRequired(true)
+      navigate('/', { replace: true })
     },
     selectRole: async (role) => {
       const response = await client.api.post<{ access_token: string; user: client.User }>('/auth/select-role', { role })
@@ -41,12 +50,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       queries.clear()
       setUser(response.data.user)
       setSelectionRequired(false)
+      navigate('/', { replace: true })
     },
     signOut: async () => {
       await client.logout().catch(() => {})
       queries.clear() // nothing from this session may be shown to the next person
       setUser(null)
       setSelectionRequired(false)
+      navigate('/', { replace: true })
     },
   }
   return <Context.Provider value={value}>{children}</Context.Provider>
