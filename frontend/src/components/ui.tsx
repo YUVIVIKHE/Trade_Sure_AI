@@ -62,9 +62,15 @@ export function Button({ variant = 'secondary', busy, className = '', children, 
 
 const TONES: Record<string, string> = {
   MATCHED: 'emerald', COMPLETED: 'emerald', EXTRACTED: 'emerald', RESOLVED: 'emerald', APPROVED: 'emerald', VALID: 'emerald', SENT: 'emerald',
-  MISMATCH: 'red', HIGH: 'red', FAILED: 'red', REVERIFICATION_FAILED: 'red', STALE: 'red', INVALID: 'red', REJECTED: 'red', MISSING_IN_BANK: 'red', MISSING_FROM_BROKER: 'red', PROCESSING_ERROR: 'red',
-  MEDIUM: 'amber', PENDING: 'amber', PENDING_REVIEW: 'amber', PENDING_APPROVAL: 'amber', REVERIFICATION_PENDING: 'amber', ACCEPTED_UNRESOLVED: 'amber', PENDING_BROKER: 'amber', NEEDS_REVIEW: 'amber', NEEDS_CLASSIFICATION: 'amber',
+  READY: 'emerald', SETTLED: 'emerald', PASS: 'emerald', CORRELATED: 'emerald', EXACT_MATCH: 'emerald', VERIFIED: 'emerald', CURRENT: 'emerald',
+  LIVE: 'emerald', LOCAL_EMBEDDINGS_READY: 'emerald',
+  MISMATCH: 'red', HIGH: 'red', CRITICAL: 'red', FAILED: 'red', REVERIFICATION_FAILED: 'red', STALE: 'red', INVALID: 'red', REJECTED: 'red',
+  MISSING_IN_BANK: 'red', MISSING_FROM_BROKER: 'red', PROCESSING_ERROR: 'red', BLOCKED: 'red', FAIL: 'red', PARTIAL_FAILED: 'red',
+  MEDIUM: 'amber', PENDING: 'amber', PENDING_REVIEW: 'amber', PENDING_APPROVAL: 'amber', REVERIFICATION_PENDING: 'amber',
+  ACCEPTED_UNRESOLVED: 'amber', PENDING_BROKER: 'amber', NEEDS_REVIEW: 'amber', NEEDS_CLASSIFICATION: 'amber',
+  RETRY_PENDING: 'amber', AMBIGUOUS: 'amber', SETTLEMENT_PENDING: 'amber', UNMATCHED: 'amber', HISTORICAL_ONLY: 'amber', KEYWORD_FALLBACK: 'amber',
   QUEUED: 'blue', PROCESSING: 'blue', RUNNING: 'blue', IN_PROGRESS: 'blue', ASSIGNED: 'blue', OPEN: 'blue',
+  GEMINI: 'blue', OPENAI: 'blue', GROUPED: 'blue', INBOUND: 'blue', OUTBOUND: 'blue', LOW: 'blue',
 }
 const BADGE: Record<string, string> = {
   emerald: 'bg-emerald-50 text-emerald-800 ring-emerald-600/25', red: 'bg-red-50 text-red-800 ring-red-600/25',

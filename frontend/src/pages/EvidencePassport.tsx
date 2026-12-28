@@ -18,7 +18,28 @@ type Passport = {
   extraction_field_evidence: { trade_id: string; document_id: string; field: string; original_extracted_value: unknown; reviewed_value: unknown; current_value: unknown; confidence: number | null; source_location: { page: number; row: number; granularity: string }; corrections: { id: string; old_value: string | null; new_value: string | null; reason: string; source: string; actor: { id: string; name: string } | null; at: string }[] }[]
   trade_comparison: { fields: { field: string; internal_value: unknown; broker_value: unknown; match_status: string; rule_reference: { rule_version: number; engine_version: string; triggered_rules: string[] }; evidence_references: { trade_id?: string | null; document_id?: string | null }[] }[]; matching_rules: Record<string, unknown>; rule_version: number; engine_version: string; ambiguous_trade_ids: string[]; selected_trade_ids: string[]; rejected_candidate_trade_ids: string[] }
   financial_evidence: { currency: string | null; internal: Record<string, string | null>; broker: Record<string, string | null>; initial_discrepancy: string | null; remaining_discrepancy: string | null; reverification_discrepancy: string | null; financial_flags: string[]; currency_comparable: boolean; calculation_source: string; settlement_ready: boolean }
-  settlement_validation: { status: string; source: string | null; available_fields: Record<string, unknown> }
+  settlement_validation: {
+    status: string; readiness_status?: string; actual_settlement_status?: string
+    ssi_id?: string | null; ssi_version?: number | null; calendar_id?: string | null; calendar_version?: number | null
+    blocking_reasons?: string[]; checks?: { code: string; status: string; detail?: string; label?: string }[]
+    summary?: string; history_count?: number; source?: string | null; available_fields: Record<string, unknown>
+    no_real_settlement_note?: string
+  }
+  risk_assessment?: {
+    score: number; band: string; config_version?: number; settlement_blocked?: boolean
+    failed_reverifications?: number; case_age_hours?: number; deadline_date?: string | null
+    factors?: { code: string; label: string; points: number; max_points: number; explanation: string }[]
+    history_count?: number; explainable_note?: string
+  }
+  broker_communications?: {
+    id: string; direction: string; channel: string; status: string; message_id: string | null
+    from_address: string | null; to_address: string | null; subject: string
+    correlation_status: string; attachment_count: number; sent_at: string | null; received_at: string | null
+  }[]
+  historical_evidence?: {
+    supporting_evidence_only: boolean; automatic_proof: boolean; notice: string
+    items: { case_id: string; result_id: string; trade_ref: string; status: string; counterparty: string | null; similarity_score: number; match_reasons: string[]; resolution_notes: string; supporting_evidence_only: boolean }[]
+  }
   exception: { id: string; status: string; assigned_to: { id: string; name: string; permanent_role: string } | null; resolution_notes: string; updated_at: string } | null
   investigations: { id: string; status: string; execution_mode: string; evidence_hash: string; stale: boolean; created_at: string; completed_at: string | null; recommendation: Record<string, unknown> | null; agents: { id: string; agent_key: string; responsibility: string; attempt: number; status: string; execution_mode: string; tool_summaries: string[]; result: { summary: string; verified_facts: string[]; hypotheses: string[]; missing_evidence: string[]; warnings: string[]; values?: Record<string, unknown>; evidence: { source_id: string; source_type: string; field?: string | null }[] } | null }[] }[]
   knowledge_citations: { document_id: string; document_title: string; document_version: number; chunk_id: string; source_location: string; excerpt: string; effective_from: string | null; effective_to: string | null; retrieval_mode: string; relevance_score: number | null; investigation_id: string; current_version: boolean; historical_only: boolean; fictional_source: boolean; source_integrity: { status: string }; source_url: string | null }[]
@@ -31,7 +52,7 @@ type Passport = {
   evidence_integrity: { status: string; checks: { source_type: string; source_id?: string; document_id?: string; status: string; sha256?: string; expected_sha256?: string | null; actual_sha256?: string | null }[]; manifest_sha256: string; not_tamper_proof: boolean; scope_note: string }
 }
 type Snapshot = { id: string; version: number; schema_version: string; outcome: string; manifest_sha256: string; created_at: string; created_by: string | null; integrity_verification: { status: string; expected_sha256: string; actual_sha256: string; not_tamper_proof: boolean } }
-const sections = [['overview', 'Overview'], ['documents', 'Documents and extraction'], ['comparison', 'Trade comparison'], ['investigation', 'Investigation'], ['citations', 'Knowledge citations'], ['approvals', 'Approvals'], ['amendments', 'Amendments'], ['audit', 'Audit and integrity']] as [string, string][]
+const sections = [['overview', 'Overview'], ['documents', 'Documents and extraction'], ['comparison', 'Trade comparison'], ['risk', 'Risk & settlement'], ['comms', 'Broker comms'], ['history', 'Historical context'], ['investigation', 'Investigation'], ['citations', 'Knowledge citations'], ['approvals', 'Approvals'], ['amendments', 'Amendments'], ['audit', 'Audit and integrity']] as [string, string][]
 const value = (item: unknown) => item === null || item === undefined || item === '' ? 'Not recorded' : typeof item === 'object' ? JSON.stringify(item) : String(item)
 const jsonBlock = (item: unknown) => JSON.stringify(item ?? {}, null, 2)
 
@@ -87,8 +108,81 @@ export default function EvidencePassport() {
     if (section === 'comparison') return <div className="space-y-4">
       <Card title="Saved reconciliation comparison"><p className="mb-3 text-xs text-slate-500">Values and mismatch status come from the stored reconciliation snapshots. Rule version {p.trade_comparison.rule_version} · engine {p.trade_comparison.engine_version}.</p><div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm"><thead><tr className="border-b"><th className="p-2">Field</th><th className="p-2">Internal record</th><th className="p-2">Broker confirmation</th><th className="p-2">Status</th><th className="p-2">Rule evidence</th></tr></thead><tbody>{p.trade_comparison.fields.map((field) => <tr key={field.field} className="border-b"><td className="p-2 font-medium">{words(field.field)}</td><td className="p-2">{value(field.internal_value)}</td><td className="p-2">{value(field.broker_value)}</td><td className="p-2"><Badge value={field.match_status} /></td><td className="p-2">{field.rule_reference.triggered_rules.map(words).join(', ') || `Rule v${field.rule_reference.rule_version}`}</td></tr>)}</tbody></table></div><p className="mt-3 text-xs text-slate-500">Selected records: {p.trade_comparison.selected_trade_ids.join(', ') || 'none'}. Ambiguous candidates: {p.trade_comparison.ambiguous_trade_ids.join(', ') || 'none'}.</p></Card>
       <Card title="Authoritative financial evidence"><div className="grid gap-3 md:grid-cols-2"><div className="rounded-lg border p-3"><h3 className="font-semibold">Internal record</h3>{Object.entries(p.financial_evidence.internal).map(([key, amount]) => <p key={key} className="mt-1 text-sm">{words(key)}: <span className="num font-medium">{value(amount)} {p.financial_evidence.currency ?? ''}</span></p>)}</div><div className="rounded-lg border p-3"><h3 className="font-semibold">Broker confirmation</h3>{Object.entries(p.financial_evidence.broker).map(([key, amount]) => <p key={key} className="mt-1 text-sm">{words(key)}: <span className="num font-medium">{value(amount)} {p.financial_evidence.currency ?? ''}</span></p>)}</div></div><p className="mt-3 text-sm"><strong>Initial discrepancy:</strong> {value(p.financial_evidence.initial_discrepancy)} {p.financial_evidence.currency ?? ''} · <strong>Remaining:</strong> {value(p.financial_evidence.remaining_discrepancy)} {p.financial_evidence.currency ?? ''}</p><p className="mt-1 text-xs text-slate-500">{p.financial_evidence.calculation_source}. No secondary browser-side arithmetic is applied. {p.financial_evidence.currency_comparable ? '' : 'Currencies differ; values are not directly aggregated.'}</p>{p.financial_evidence.financial_flags.map((flag) => <p key={flag} role="alert" className="mt-2 rounded bg-amber-50 p-2 text-sm">{flag}</p>)}</Card>
-      <Card title="Settlement validation"><Badge value={p.settlement_validation.status} /><pre className="mt-2 overflow-x-auto text-xs">{jsonBlock(p.settlement_validation.available_fields)}</pre></Card>
+      <Card title="Settlement validation">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-slate-600">Readiness:</span>
+          <Badge value={p.settlement_validation.readiness_status ?? p.settlement_validation.status} />
+          {p.settlement_validation.actual_settlement_status && <>
+            <span className="text-xs font-medium text-slate-600">Actual:</span>
+            <Badge value={p.settlement_validation.actual_settlement_status} />
+          </>}
+          {p.settlement_validation.ssi_id && <span className="text-xs text-slate-500">SSI {p.settlement_validation.ssi_id} v{p.settlement_validation.ssi_version}</span>}
+        </div>
+        {p.settlement_validation.summary && <p className="mt-2 text-sm">{p.settlement_validation.summary}</p>}
+        {p.settlement_validation.blocking_reasons && p.settlement_validation.blocking_reasons.length > 0 && (
+          <ul className="mt-2 list-disc rounded bg-red-50 p-2 pl-6 text-xs text-red-900">
+            {p.settlement_validation.blocking_reasons.map((r, i) => <li key={i}>{r}</li>)}
+          </ul>
+        )}
+        <p className="mt-2 text-xs text-slate-500">{p.settlement_validation.no_real_settlement_note ?? 'Readiness is reported separately from actual settlement.'}</p>
+        <pre className="mt-2 overflow-x-auto text-xs">{jsonBlock(p.settlement_validation.available_fields)}</pre>
+      </Card>
     </div>
+    if (section === 'risk') return <div className="space-y-4">
+      <Card title="Settlement readiness validation" actions={<Link className="link text-xs" to="/settlement">Open Settlement</Link>}>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-medium">Readiness:</span><Badge value={p.settlement_validation.readiness_status ?? p.settlement_validation.status} />
+          {p.settlement_validation.actual_settlement_status && <><span className="text-sm font-medium">Actual:</span><Badge value={p.settlement_validation.actual_settlement_status} /></>}
+          {p.settlement_validation.ssi_id && <span className="text-xs text-slate-500">SSI {p.settlement_validation.ssi_id} v{p.settlement_validation.ssi_version}</span>}
+          {p.settlement_validation.calendar_id && <span className="text-xs text-slate-500">Calendar {p.settlement_validation.calendar_id} v{p.settlement_validation.calendar_version}</span>}
+        </div>
+        {p.settlement_validation.summary && <p className="mt-2 text-sm">{p.settlement_validation.summary}</p>}
+        {(p.settlement_validation.blocking_reasons ?? []).map((reason, i) => <p key={i} className="mt-1 rounded bg-red-50 p-2 text-xs text-red-900">{reason}</p>)}
+        {p.settlement_validation.checks && p.settlement_validation.checks.length > 0 && (
+          <div className="mt-3 overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr className="border-b"><th className="p-2">Check</th><th className="p-2">Status</th><th className="p-2">Detail</th></tr></thead><tbody>{p.settlement_validation.checks.map((c, i) => <tr key={`${c.code}:${i}`} className="border-b"><td className="p-2 font-medium">{words(c.code)}</td><td className="p-2"><Badge value={c.status} /></td><td className="p-2">{c.detail ?? c.label ?? '—'}</td></tr>)}</tbody></table></div>
+        )}
+        <p className="mt-2 text-xs text-slate-500">{p.settlement_validation.no_real_settlement_note}</p>
+      </Card>
+      <Card title="Explainable risk assessment" actions={<Link className="link text-xs" to="/risk">Open Risk queue</Link>}>
+        {p.risk_assessment ? <>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="num text-2xl font-semibold text-navy-900">{p.risk_assessment.score} / 100</span>
+            <Badge value={p.risk_assessment.band} />
+            {p.risk_assessment.settlement_blocked && <Badge value="BLOCKED" />}
+            {p.risk_assessment.config_version && <span className="text-xs text-slate-500">Config v{p.risk_assessment.config_version}</span>}
+          </div>
+          <p className="mt-1 text-xs text-slate-500">{p.risk_assessment.explainable_note ?? 'Deterministic weighted operational priority score.'}</p>
+          <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+            {(p.risk_assessment.factors ?? []).map((f) => <div key={f.code} className="rounded-lg border border-slate-200 p-3 text-xs"><div className="flex justify-between gap-2 font-semibold"><span>{f.label}</span><span className="num">+{f.points} / {f.max_points}</span></div><p className="mt-1 text-slate-600">{f.explanation}</p></div>)}
+          </div>
+        </> : <p className="text-sm text-slate-500">No risk assessment recorded.</p>}
+      </Card>
+    </div>
+    if (section === 'comms') return <Card title="Correlated broker communications" actions={<Link className="link text-xs" to="/broker-comms">Open Broker Comms</Link>}>
+      {(p.broker_communications ?? []).length === 0 ? <p className="text-sm text-slate-500">No broker messages correlated to this case.</p> : (
+        <ul className="space-y-3">{p.broker_communications!.map((m) => (
+          <li key={m.id} className="rounded-lg border border-slate-200 p-3 text-sm">
+            <div className="flex flex-wrap items-center gap-2"><Badge value={m.direction} /><Badge value={m.status} /><Badge value={m.correlation_status} /><span className="text-xs text-slate-500">{m.channel} · {m.attachment_count} attachment(s)</span></div>
+            <p className="mt-1 font-medium">{m.subject}</p>
+            <p className="text-xs text-slate-500">From: {m.from_address ?? '—'} · To: {m.to_address ?? '—'} · {when(m.sent_at ?? m.received_at ?? undefined)}</p>
+          </li>
+        ))}</ul>
+      )}
+    </Card>
+    if (section === 'history') return <Card title="Historical context (supporting evidence only)" actions={<Link className="link text-xs" to="/intelligence">Open Historical Intelligence</Link>}>
+      <p role="note" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+        {p.historical_evidence?.notice ?? 'Historical resolutions are supporting context only and never prove or auto-resolve the current trade.'}
+      </p>
+      {!(p.historical_evidence?.items.length) ? <p className="text-sm text-slate-500">No similar approved historical resolutions found.</p> : (
+        <ul className="space-y-3">{p.historical_evidence!.items.map((item) => (
+          <li key={item.case_id} className="rounded-lg border border-slate-200 p-3 text-sm">
+            <div className="flex flex-wrap items-center gap-2"><Link className="font-semibold link" to={`/passports/${item.result_id}`}>{item.trade_ref}</Link><Badge value={item.status} /><span className="text-xs text-slate-500">Score {item.similarity_score} · {item.counterparty ?? 'Unknown'}</span></div>
+            <p className="mt-1 text-xs text-slate-600">Reasons: {item.match_reasons.join('; ')}</p>
+            {item.resolution_notes && <p className="mt-1 text-xs text-slate-700">{item.resolution_notes}</p>}
+          </li>
+        ))}</ul>
+      )}
+    </Card>
     if (section === 'investigation') return <div className="space-y-3">{p.investigations.map((run) => <Card key={run.id} title={`Investigation ${run.id}`} actions={<div className="flex gap-2"><Badge value={run.execution_mode} /><Badge value={run.status} />{run.stale && <Badge value="STALE" />}</div>}><p className="mb-3 text-xs text-slate-500">Evidence hash: <span className="font-mono">{run.evidence_hash}</span> · {when(run.created_at)} · Private prompts and hidden model reasoning are not included.</p><div className="grid gap-3 lg:grid-cols-2">{run.agents.map((agent) => <article key={agent.id} className="rounded-lg border border-slate-200 p-3"><div className="flex flex-wrap items-start justify-between gap-2"><h3 className="font-semibold">{words(agent.agent_key)}</h3><Badge value={agent.status} /></div><p className="text-xs text-slate-500">{agent.responsibility} · {agent.execution_mode} · attempt {agent.attempt}</p>{agent.result && <><p className="mt-2 text-sm">{agent.result.summary}</p>{agent.result.verified_facts.map((fact) => <p key={fact} className="mt-1 text-xs">Verified: {fact}</p>)}{agent.result.hypotheses.map((hypothesis) => <p key={hypothesis} className="mt-1 text-xs text-amber-800">Hypothesis: {hypothesis}</p>)}{agent.result.missing_evidence.map((missing) => <p key={missing} className="mt-1 text-xs text-red-700">Missing: {missing}</p>)}{agent.result.warnings.map((warning) => <p key={warning} className="mt-1 text-xs text-amber-800">Warning: {warning}</p>)}<p className="mt-2 text-xs text-slate-500">Evidence refs: {agent.result.evidence.map((e) => `${e.source_type}:${e.source_id}`).join(', ') || 'none'}.</p><details className="mt-2"><summary className="cursor-pointer text-xs font-medium">Authorized tool execution summaries</summary><ul className="mt-1 list-disc pl-4 text-xs">{agent.tool_summaries.map((tool, i) => <li key={`${i}:${tool}`}>{tool}</li>)}</ul></details></>}</article>)}</div>{run.recommendation && <div className="mt-3 rounded-lg bg-blue-50 p-3 text-sm"><strong>Final advisory recommendation</strong><pre className="mt-1 whitespace-pre-wrap">{jsonBlock(run.recommendation)}</pre></div>}</Card>)}{p.investigations.length === 0 && <Card title="Investigation evidence"><p className="text-sm text-slate-500">No seven-agent investigation run is recorded for this exception.</p></Card>}</div>
     if (section === 'citations') return <Card title="Versioned knowledge citations"><ul className="grid gap-3">{p.knowledge_citations.map((citation, i) => <li key={`${citation.investigation_id}:${citation.chunk_id}:${i}`} className="rounded-lg border border-slate-200 p-4"><div className="flex flex-wrap items-start justify-between gap-2"><div><Link className="font-semibold link" to={`/knowledge?document=${encodeURIComponent(citation.document_id)}`}>{citation.document_title}</Link><p className="mt-1 text-xs text-slate-500">Document {citation.document_id} · v{citation.document_version} · chunk {citation.chunk_id}</p></div><div className="flex flex-wrap gap-2"><Badge value={citation.retrieval_mode} /><Badge value={citation.current_version ? 'CURRENT' : 'HISTORICAL_ONLY'} /><Badge value={citation.source_integrity.status} />{citation.fictional_source && <Badge value="FICTIONAL_DEMO" />}</div></div><p className="mt-2 text-xs text-slate-500">{citation.source_location} · effective {citation.effective_from ?? 'not recorded'} through {citation.effective_to ?? 'open'} · investigation {citation.investigation_id}</p><blockquote className="mt-2 border-l-2 border-emerald-500 pl-3 text-sm">{citation.excerpt}</blockquote>{citation.historical_only && <p className="mt-2 text-xs text-amber-800">This is the exact historical citation retained by the investigation. The current source/version state differs; review the recommendation before reuse.</p>}</li>)}</ul>{p.knowledge_citations.length === 0 && <p className="text-sm text-slate-500">No knowledge citations were recorded in the saved investigation runs.</p>}</Card>
     if (section === 'approvals') return <Card title="Approval and decision history"><ul className="space-y-3">{p.approvals.map((approval) => <li key={approval.id} className="rounded-lg border border-slate-200 p-4"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{words(approval.kind)} · {approval.id}</h3><div className="flex gap-2"><Badge value={approval.status} />{approval.stale && <Badge value="STALE" />}{approval.evidence_superseded_after_decision && <Badge value="EVIDENCE_SUPERSEDED_AFTER_DECISION" />}</div></div><p className="mt-2 text-sm">{approval.reason}</p><p className="mt-1 text-xs text-slate-500">Requested by {approval.requested_by?.name ?? 'unknown'} ({approval.requested_by?.permanent_role ?? 'role unavailable'}) · {when(approval.requested_at)}</p><p className="text-xs text-slate-500">Decision by {approval.decided_by?.name ?? 'pending'} ({approval.decided_by?.permanent_role ?? 'role unavailable'}) · {approval.decided_at ? when(approval.decided_at) : 'not decided'} · active workspace: not recorded by source system</p>{approval.decision_comment && <p className="mt-2 text-sm">Decision reason: {approval.decision_comment}</p>}<details className="mt-2"><summary className="cursor-pointer text-xs font-medium">Evidence version reviewed</summary><pre className="mt-2 overflow-x-auto rounded bg-slate-50 p-2 text-[11px]">{jsonBlock(approval.reviewed_evidence)}</pre></details>{approval.stale_reason && <p className="mt-2 text-xs text-amber-800">Evidence status: {approval.stale_reason}</p>}</li>)}</ul>{p.approvals.length === 0 && <p className="text-sm text-slate-500">No approval requests are recorded.</p>}<p className="mt-3 text-xs text-slate-500">An approval decision is a workflow record, not proof that the trade reconciled or is settlement-ready.</p></Card>

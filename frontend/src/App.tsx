@@ -4,9 +4,12 @@ import Layout, { NAV } from './components/Layout'
 import { errorMessage } from './lib/api'
 import { useAuth } from './lib/auth'
 import { AuditLogs, Brokers, Settings, Users } from './pages/Admin'
+import { BulkJobsPage, HistoryPage } from './pages/Analytics'
+import { BrokerCommsPage } from './pages/BrokerComms'
 import { Documents, DocumentDetail, Trades, Upload } from './pages/Documents'
 import ExceptionDetail from './pages/ExceptionDetail'
 import EvidencePassport from './pages/EvidencePassport'
+import { RiskPage, SettlementPage } from './pages/Intelligence'
 import Login from './pages/Login'
 import { Reconciliation, Reports } from './pages/Reconciliation'
 import { AiHome, Approvals, Emails, Exceptions, KnowledgeCenter, Tickets, TicketDetail } from './pages/Workflow'
@@ -34,6 +37,10 @@ export default function App() {
           <Route path="documents" element={guard('/documents', <Documents />)} />
           <Route path="documents/:id" element={guard('/documents', <DocumentDetail />)} />
           <Route path="reconciliation" element={guard('/reconciliation', <Reconciliation />)} />
+          <Route path="bulk-jobs" element={guard('/bulk-jobs', <BulkJobsPage />)} />
+          <Route path="settlement" element={guard('/settlement', <SettlementPage />)} />
+          <Route path="risk" element={guard('/risk', <RiskPage />)} />
+          <Route path="intelligence" element={guard('/intelligence', <HistoryPage />)} />
           <Route path="passports" element={guard('/passports', <EvidencePassport />)} />
           <Route path="passports/:resultId" element={guard('/passports', <EvidencePassport />)} />
           <Route path="trades" element={guard('/trades', <Trades />)} />
@@ -44,6 +51,7 @@ export default function App() {
           <Route path="tickets" element={guard('/tickets', <Tickets />)} />
           <Route path="tickets/:id" element={guard('/tickets', <TicketDetail />)} />
           <Route path="emails" element={guard('/emails', <Emails />)} />
+          <Route path="broker-comms" element={guard('/broker-comms', <BrokerCommsPage />)} />
           <Route path="approvals" element={guard('/approvals', <Approvals />)} />
           <Route path="reports" element={guard('/reports', <Reports />)} />
           <Route path="audit" element={guard('/audit', <AuditLogs />)} />

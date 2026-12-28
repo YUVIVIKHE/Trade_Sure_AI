@@ -11,7 +11,7 @@ import { FIELDS, type Doc } from './Documents'
 export type Snapshot = Record<string, string | null> & { raw?: never }
 export type Result = { id: string; trade_ref: string; stock: string | null; status: string; differences: { field: string; bank_value: string | null; broker_value: string | null }[]; bank_snapshot: Snapshot | null; broker_snapshot: Snapshot | null; exposure: string | null; exposure_currency: string | null; priority: string | null; risk_score: number; triggered_rules: string[]; explanation: string; suggested_action: string; financial_flags: string[]; counterparty: string | null; case_id?: string | null; case_status?: string | null }
 export type Summary = { total_inbound: number; total_outbound: number; total_results: number; counts: Record<string, number>; priorities: Record<string, number>; exposure: Record<string, string>; not_comparable: number; processing_success_rate: string }
-export type Batch = { id: string; name: string; status: string; error: string | null; created_at: string; rule_version: number; summary: Summary | null; created_by_name?: string }
+export type Batch = { id: string; name: string; status: string; error: string | null; created_at: string; rule_version: number; matching_mode?: string; summary: Summary | null; created_by_name?: string }
 
 export const exposure = (r: { exposure: string | null; exposure_currency: string | null }) =>
   r.exposure === null ? 'Not comparable' : money(r.exposure, r.exposure_currency)
@@ -156,13 +156,14 @@ export function Reconciliation() {
   const { can } = useAuth()
   const [params, setParams] = useSearchParams()
   const [name, setName] = useState('')
+  const [matchingMode, setMatchingMode] = useState<'STANDARD' | 'GROUPED'>('STANDARD')
   const [inbound, setInbound] = useState<string[]>([])
   const [outbound, setOutbound] = useState<string[]>([])
   // same key until a run succeeds, so a double click cannot create two batches
   const key = useRef(crypto.randomUUID())
   const batches = useBatches()
   const selected = batches.data?.items.find((b) => b.id === params.get('batch')) ?? batches.data?.items[0]
-  const run = useAction(() => api.post<Batch>('/reconciliation/batches', { name, inbound_document_ids: inbound, outbound_document_ids: outbound }, { headers: { 'Idempotency-Key': key.current } }),
+  const run = useAction(() => api.post<Batch>('/reconciliation/batches', { name, inbound_document_ids: inbound, outbound_document_ids: outbound, matching_mode: matchingMode }, { headers: { 'Idempotency-Key': key.current } }),
     'Reconciliation started', (response) => { key.current = crypto.randomUUID(); setParams({ batch: (response as { data: Batch }).data.id }) })
   const retry = useAction((id: string) => api.post(`/reconciliation/batches/${id}/retry`), 'Retry started')
 
@@ -176,6 +177,10 @@ export function Reconciliation() {
             <DocumentPicker label="Outbound: bank records" type="BANK_RECORD" selected={outbound} onChange={(v) => { setOutbound(v); key.current = crypto.randomUUID() }} />
           </div>
           <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4">
+            <select aria-label="Matching mode" className="input !w-auto" value={matchingMode} onChange={(e) => { setMatchingMode(e.target.value as 'STANDARD' | 'GROUPED'); key.current = crypto.randomUUID() }}>
+              <option value="STANDARD">Standard (1:1)</option>
+              <option value="GROUPED">Grouped (partial fills)</option>
+            </select>
             <input aria-label="Run name" placeholder="Run name (optional)" className="input !w-64" value={name} onChange={(e) => setName(e.target.value)} />
             <Button variant="primary" busy={run.isPending} disabled={!inbound.length || !outbound.length} onClick={() => run.mutate()}><Play aria-hidden className="size-4" />Run reconciliation</Button>
           </div>
@@ -189,7 +194,7 @@ export function Reconciliation() {
               <select id="batch" className="input w-auto min-w-0 max-w-full" value={selected.id} onChange={(e) => setParams({ batch: e.target.value })}>
                 {batches.data!.items.map((b) => <option key={b.id} value={b.id}>{b.name} · {when(b.created_at)}</option>)}
               </select>
-              <Badge value={selected.status} /><span className="text-sm text-slate-500">rules v{selected.rule_version}</span>
+              <Badge value={selected.status} />{selected.matching_mode && <Badge value={selected.matching_mode} />}<span className="text-sm text-slate-500">rules v{selected.rule_version}</span>
               {selected.status !== 'COMPLETED' && selected.status !== 'RUNNING' && can('recon:run') && <Button onClick={() => retry.mutate(selected.id)}>Retry</Button>}
             </div>
             {selected.error && <p role="alert" className="mb-3 text-sm text-red-700">{selected.error}</p>}

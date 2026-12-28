@@ -1,8 +1,8 @@
-# TradeSure AI — Phase 16–20 Backend Delivery Report
+# TradeSure AI — Phase 16–20 Delivery Report
 
 Date: 28 December 2026
 Branch: `VK_18` (preserving `main` at `aa9a996`)
-Base commit: `699003c` (Phase 15 handover)
+Base commit: `699003c` (Phase 15 handover); backend commit `192fcb2` + frontend UI & verification update.
 
 ## Summary of Implemented Backend Work
 
@@ -17,7 +17,8 @@ Base commit: `699003c` (Phase 15 handover)
 | Phase 18 — Historical intelligence | [history.py](../backend/app/services/history.py), [analytics.py](../backend/app/api/analytics.py): broker exception rate, open age, resolution time, recurring categories/fields from stored records, and approved similar resolutions explicitly labeled `supporting_evidence_only: true`, `automatic_proof: false`. |
 | AI API & Embeddings Integration | [ai.py](../backend/app/services/ai.py), [agent_investigation.py](../backend/app/services/agent_investigation.py), [knowledge.py](../backend/app/services/knowledge.py): opt-in `LiveLLMProvider` (`AI_AGENT_MODE=live`, OpenAI/Gemini compatible) preserving deterministic `LOCAL_RULES` default, read-only tool allowlist (added `settlement_assessment`, `risk_assessment`, `historical_patterns`, `broker_communications`), prompt-injection boundaries, unsupported-number grounding check, redacted error handling, `GET /api/v1/ai/provider-status`, and opt-in remote embedding adapter. |
 | Celery, Redis, Docker & CLI | [celery_app.py](../backend/app/workers/celery_app.py): added `run_bulk_import_job_task`, `send_broker_message_task`, `poll_broker_inbox_task`, `recover_stale_jobs_task`, soft time limits, and Beat schedule; updated [docker-compose.yml](../docker-compose.yml) (new env vars + `beat` service), [.env.example](../.env.example), [backend/.env.example](../backend/.env.example), [main.py](../backend/app/main.py) (storage check on `/health/ready`), and [cli.py](../backend/app/cli.py) (`benchmark`, `recover-stale`). |
-| Phase 19 — QA, Benchmark & OpenAPI | Added [benchmark.py](../backend/app/benchmark.py), [test_phase16_settlement_risk.py](../backend/tests/test_phase16_settlement_risk.py), [test_phase17_broker_comms.py](../backend/tests/test_phase17_broker_comms.py), [test_phase18_batch_history.py](../backend/tests/test_phase18_batch_history.py), and [test_phase19_qa_ai_security.py](../backend/tests/test_phase19_qa_ai_security.py); regenerated [openapi.json](openapi.json) and updated [API.md](API.md) and [DEPLOYMENT.md](DEPLOYMENT.md). |
+| Phase 16–18 Frontend UI | [Intelligence.tsx](../frontend/src/pages/Intelligence.tsx) (`/settlement`, `/risk`), [BrokerComms.tsx](../frontend/src/pages/BrokerComms.tsx) (`/broker-comms`), [Analytics.tsx](../frontend/src/pages/Analytics.tsx) (`/bulk-jobs`, `/intelligence`), updated [EvidencePassport.tsx](../frontend/src/pages/EvidencePassport.tsx) (11 sections incl. risk/settlement/comms/historical context), [ExceptionDetail.tsx](../frontend/src/pages/ExceptionDetail.tsx), [Workflow.tsx](../frontend/src/pages/Workflow.tsx) (live `/ai/provider-status` badge), [Reconciliation.tsx](../frontend/src/pages/Reconciliation.tsx) (`GROUPED` matching mode toggle), [Layout.tsx](../frontend/src/components/Layout.tsx), [App.tsx](../frontend/src/App.tsx), [icons.ts](../frontend/src/lib/icons.ts), and [ui.tsx](../frontend/src/components/ui.tsx). |
+| Phase 19 — QA, Benchmark & OpenAPI | Added [benchmark.py](../backend/app/benchmark.py), [test_phase16_settlement_risk.py](../backend/tests/test_phase16_settlement_risk.py), [test_phase17_broker_comms.py](../backend/tests/test_phase17_broker_comms.py), [test_phase18_batch_history.py](../backend/tests/test_phase18_batch_history.py), [test_phase19_qa_ai_security.py](../backend/tests/test_phase19_qa_ai_security.py), and [phases16_18.test.tsx](../frontend/src/test/phases16_18.test.tsx); regenerated [openapi.json](openapi.json) and updated [API.md](API.md) and [DEPLOYMENT.md](DEPLOYMENT.md). |
 
 ## Bugs Caught and Fixed During Verification
 
@@ -43,11 +44,14 @@ Base commit: `699003c` (Phase 15 handover)
 | Alembic `0009` PostgreSQL DDL compile (`upgrade()` + `downgrade()`) | PASS — **292 lines of PostgreSQL DDL compiled cleanly** |
 | `reset.TABLES` FK coverage & Celery task registration | PASS — **0 missing FK tables**; all 6 Celery tasks + `recover-stale-jobs` beat schedule registered |
 | Secret scan (`git grep` + `git log -p --all`) | PASS — **0 API keys detected in tracked files or Git history** |
+| Frontend `npm.cmd test` (Vitest) | PASS — **`2 passed (2)` files, `17 passed (17)` tests** (`7.25s`) |
+| Frontend `npm.cmd run build` (`tsc --noEmit && vite build`) | PASS — **3069 modules transformed, built in `803ms`** |
+| Live AI provider probe (`ai.call_agent_model` via ignored `backend/.env`) | **Gemini (`gemini-3.5-flash-lite`): OK (`summary_len=82`)**; **OpenAI (`gpt-5.4-mini`): `AI_PROVIDER_ERROR` (`RateLimitError`)** |
 
 ## Not Executed Locally / Pending External Resources
 
 - **Live PostgreSQL 17, Redis 7, Celery worker/beat, and Docker daemon**: PostgreSQL/Redis binaries were not installed and Docker Desktop engine (`dockerDesktopLinuxEngine`) was not running in this session. Trigger CI ([ci.yml](../.github/workflows/ci.yml)) or run `docker compose up -d --build --wait` + `pytest --cov=app --cov-fail-under=80` in a Docker-enabled environment to execute live `0001..0009` migrations, full PostgreSQL `test_api.py`–`test_phase19` suites, Redis/Celery worker dispatch, and image builds.
 - **Tesseract OCR**: Not installed locally on Windows; the 2 scanned-PDF OCR tests remain deselected locally and execute inside Docker/CI.
-- **Playwright browser E2E & frontend**: Backend scope was executed; frontend build/E2E tests were not run here (`frontend/node_modules` not installed).
-- **Live external credentials**: No OpenAI/Gemini API keys, SMTP/IMAP sandbox credentials, S3 bucket, or cloud hosting credentials were present. Configure secrets exclusively via ignored `.env` or a secrets manager (never Git).
+- **Playwright browser E2E**: Requires the running Docker Compose stack (`db`, `redis`, `api`, `worker`, `web`).
+- **Live external credentials**: Gemini (`gemini-3.5-flash-lite`) succeeded live; OpenAI (`gpt-5.4-mini`) returned `RateLimitError`. SMTP/IMAP sandbox credentials, S3 bucket, and cloud hosting credentials were not configured. Configure secrets exclusively via ignored `.env` or a secrets manager (never Git).
 - **Pre-push security handover item**: Confirm revocation of the previously exposed OpenAI key noted in the Phase 15 handover document.

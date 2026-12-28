@@ -10,21 +10,26 @@ import LiveActivity from './LiveActivity'
 export const NAV: [string, string, string | null][] = [
   ['/', 'Dashboard', 'reports:read'], ['/upload', 'Document Upload', 'documents:write'],
   ['/documents', 'Documents', 'documents:read'], ['/reconciliation', 'Reconciliation', 'exceptions:read'],
+  ['/bulk-jobs', 'Bulk Import Jobs', 'exceptions:read'],
+  ['/settlement', 'Settlement Validation', 'exceptions:read'],
+  ['/risk', 'Risk Intelligence', 'exceptions:read'],
+  ['/intelligence', 'Historical Intelligence', 'reports:read'],
   ['/passports', 'Trade Passports', 'exceptions:read'],
   ['/trades', 'Trade Records', 'documents:read'], ['/exceptions', 'Exceptions', 'exceptions:read'],
   ['/ai', 'AI Investigation', 'exceptions:read'], ['/knowledge', 'Knowledge Center', 'exceptions:read'],
   ['/tickets', 'Tickets', 'exceptions:read'],
-  ['/emails', 'Email Drafts', 'exceptions:read'], ['/approvals', 'Approvals', 'exceptions:read'],
+  ['/emails', 'Email Drafts', 'exceptions:read'], ['/broker-comms', 'Broker Comms', 'exceptions:read'],
+  ['/approvals', 'Approvals', 'exceptions:read'],
   ['/reports', 'Reports', 'reports:read'], ['/audit', 'Audit Logs', 'audit:read'],
   ['/brokers', 'Broker Management', 'brokers:manage'], ['/users', 'User Management', 'users:manage'],
   ['/settings', 'Settings', null],
 ]
 
 const GROUPS: [string, string[]][] = [
-  ['Overview', ['/', '/reports']],
-  ['Data', ['/upload', '/documents', '/trades']],
-  ['Reconcile', ['/reconciliation', '/passports', '/exceptions', '/ai', '/knowledge']],
-  ['Workflow', ['/tickets', '/emails', '/approvals']],
+  ['Overview', ['/', '/reports', '/intelligence']],
+  ['Data', ['/upload', '/bulk-jobs', '/documents', '/trades']],
+  ['Reconcile', ['/reconciliation', '/settlement', '/risk', '/passports', '/exceptions', '/ai', '/knowledge']],
+  ['Workflow', ['/tickets', '/emails', '/broker-comms', '/approvals']],
   ['Administration', ['/audit', '/brokers', '/users', '/settings']],
 ]
 

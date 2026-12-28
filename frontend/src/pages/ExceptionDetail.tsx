@@ -154,6 +154,9 @@ export default function ExceptionDetail() {
   const people = usePeople()
   const q = useQuery({ queryKey: ['exception', id], queryFn: () => get<Detail>(`/exceptions/${id}`) })
   const lifecycle = useQuery({ queryKey: ['lifecycle', q.data?.result.id], enabled: !!q.data?.result.id, queryFn: () => get<Lifecycle>(`/workflow/results/${q.data!.result.id}/lifecycle`) })
+  const settle = useQuery({ queryKey: ['settlement-result', q.data?.result.id], enabled: !!q.data?.result.id, queryFn: () => get<{ latest: { readiness_status: string; actual_settlement_status: string; blocking_reasons: string[]; summary: string } }>(`/settlement/results/${q.data!.result.id}`) })
+  const riskInfo = useQuery({ queryKey: ['risk-result', q.data?.result.id], enabled: !!q.data?.result.id, queryFn: () => get<{ latest: { score: number; band: string; settlement_blocked: boolean; factors: { code: string; label: string; points: number; max_points: number }[] } }>(`/risk/results/${q.data!.result.id}`) })
+  const aiStatus = useQuery({ queryKey: ['ai-provider-status'], queryFn: () => get<{ provider: string; agent_mode: string; live_agents_enabled: boolean; model: string | null }>('/ai/provider-status') })
   const [note, setNote] = useState('')
   const [requesting, setRequesting] = useState(false)
   const [resolving, setResolving] = useState(false)
@@ -161,7 +164,7 @@ export default function ExceptionDetail() {
   const update = useAction((body: object) => api.patch(`/exceptions/${id}`, body), 'Updated')
   const resolve = useAction((notes: string) => api.post(`/exceptions/${id}/resolve`, { notes }), 'Resolved')
   const reverify = useAction(() => api.post(`/exceptions/${id}/reverify`), 'Reverification completed')
-  const investigate = useAction(() => api.post('/ai/investigate', { case_id: id }), 'Local investigation ready')
+  const investigate = useAction(() => api.post('/ai/investigate', { case_id: id }), 'Investigation completed')
   const retryInvestigation = useAction((runId: string) => api.post(`/ai/investigations/${runId}/retry`), 'Investigation retry finished')
   const cancelInvestigation = useAction((runId: string) => api.post(`/ai/investigations/${runId}/cancel`), 'Cancellation requested')
   const ticket = useAction(() => api.post('/tickets', { case_id: id }), 'Ticket created')
@@ -179,9 +182,10 @@ export default function ExceptionDetail() {
         <Link className="text-sm link" to={`/reconciliation?batch=${d.batch_id}`}>View run</Link>
         <Link className="text-sm link" to={`/passports/${r.id}`}>Trade Passport</Link>
       </PageTitle>
-      <div className="mb-4 grid gap-4 md:grid-cols-3">
+      <div className="mb-4 grid gap-4 md:grid-cols-4">
         <Stat label="Financial impact" value={exposure(r)} icon={IndianRupee} tone="bg-amber-50 text-amber-700" />
-        <Stat label="Risk score" value={r.risk_score} note="Demonstration scoring" icon={Gauge} tone="bg-red-50 text-red-700" />
+        <Stat label="Explainable risk" value={riskInfo.data ? `${riskInfo.data.latest.score} (${riskInfo.data.latest.band})` : r.risk_score} note={riskInfo.data ? 'Weighted Phase 16 priority score' : 'Base deterministic score'} icon={Gauge} tone="bg-red-50 text-red-700" />
+        <Stat label="Settlement readiness" value={settle.data ? words(settle.data.latest.readiness_status) : 'Checking…'} note={settle.data ? `Actual: ${words(settle.data.latest.actual_settlement_status)}` : undefined} icon={ListChecks} tone={settle.data?.latest.readiness_status === 'BLOCKED' ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'} />
         <Stat label="Rules triggered" value={r.triggered_rules.length} note={r.triggered_rules.map((t) => words(t)).join(', ')} icon={ListChecks} tone="bg-blue-50 text-blue-700" />
       </div>
       <Card title="Connected trade lifecycle" className="mb-4" actions={<span className="text-xs text-slate-500">Responsible workspace: {words(lifecycle.data?.responsible_role ?? 'loading')}</span>}>
@@ -208,7 +212,12 @@ export default function ExceptionDetail() {
             <p className="mt-2 flex gap-4 text-sm">{[r.bank_snapshot, r.broker_snapshot].map((s, i) => s && <Link key={i} className="link" to={`/documents/${s.document_id}`}>Open {i === 0 ? 'bank' : 'broker'} source (page {s.page}, row {Number(s.row) + 1})</Link>)}</p>
           </Card>
           <Card title="Seven-agent investigation" actions={can('ai:use') && <Button variant="primary" busy={investigate.isPending} onClick={() => investigate.mutate()}>{d.investigations.length ? 'Run latest evidence' : 'Start investigation'}</Button>}>
-            <p className="mb-3 text-xs text-slate-500">Local rule-based execution · no external model call. Findings are advisory and require human review.</p>
+            <p className="mb-3 text-xs text-slate-500">
+              {aiStatus.data?.live_agents_enabled
+                ? `Configured mode: LIVE (${aiStatus.data.provider.toUpperCase()}${aiStatus.data.model ? ` · ${aiStatus.data.model}` : ''}). `
+                : 'Configured mode: LOCAL_RULES (no external model call). '}
+              Read-only advisory findings require human review.
+            </p>
             {d.investigations.map((run) => <section key={run.id} className="mb-4 rounded-xl border border-slate-200 p-3">
               <div className="flex flex-wrap items-center gap-2"><Badge value={run.status} /><Badge value={run.execution_mode} /><span className="text-xs text-slate-500">Evidence {run.evidence_hash.slice(0, 12)} · {when(run.created_at)}</span></div>
               {run.stale && <p role="alert" className="mt-2 rounded bg-amber-50 p-2 text-sm text-amber-900">Evidence changed after this run. Do not use this recommendation for current approval.</p>}

@@ -69,9 +69,11 @@ export function Exceptions() {
 }
 
 type Knowledge = { id: string; title: string; category: string; filename: string; created_at: string }
+type AiProviderStatus = { provider: string; agent_mode: string; live_agents_enabled: boolean; key_configured: boolean; model: string | null; embedding_status?: { available: boolean; provider?: string; model_id?: string; mode?: string } }
 export function AiHome() {
   const { can } = useAuth()
   const docs = useQuery({ queryKey: ['knowledge'], queryFn: () => get<Knowledge[]>('/knowledge') })
+  const status = useQuery({ queryKey: ['ai-provider-status'], queryFn: () => get<AiProviderStatus>('/ai/provider-status') })
   const [title, setTitle] = useState('')
   const [category, setCategory] = useState('SOP')
   const [file, setFile] = useState<File | null>(null)
@@ -84,8 +86,17 @@ export function AiHome() {
       <section className="mb-4 rounded-2xl bg-gradient-to-r from-navy-950 to-navy-700 p-6 text-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="flex items-center gap-2 text-lg font-semibold"><Sparkles aria-hidden className="size-5 text-emerald-400" />AI-assisted investigation</h2>
-          <span className="rounded-full bg-emerald-400/20 px-3 py-1 text-xs font-semibold text-emerald-200">LOCAL_RULES · no LLM inference</span>
+          <span className="rounded-full bg-emerald-400/20 px-3 py-1 text-xs font-semibold text-emerald-200">
+            {status.data?.live_agents_enabled
+              ? `LIVE · ${status.data.provider.toUpperCase()}${status.data.model ? ` (${status.data.model})` : ''}`
+              : 'LOCAL_RULES · no LLM inference'}
+          </span>
         </div>
+        {status.data?.embedding_status && (
+          <p className="mt-2 text-xs text-slate-300">
+            Embeddings: {status.data.embedding_status.available ? `${status.data.embedding_status.provider ?? 'ready'} (${status.data.embedding_status.model_id ?? 'active'})` : `Keyword fallback (${status.data.embedding_status.model_id ?? 'local'})`}
+          </p>
+        )}
         <ol className="mt-4 grid gap-3 text-sm md:grid-cols-3">
           {[[FileSearch, 'Open an exception', 'Pick one from the list below'], [Sparkles, 'Generate an explanation', 'Based only on the stored evidence and your policies'], [ShieldCheck, 'Verify and decide', 'AI never changes records or decisions']].map(([Icon, title, text]) => {
             const I = Icon as typeof Sparkles
