@@ -1,4 +1,4 @@
-"""python -m app.cli create-admin | seed-demo | seed-knowledge-demo | evaluate-knowledge"""
+"""python -m app.cli create-admin | seed-demo | seed-knowledge-demo | evaluate-knowledge | benchmark | recover-stale"""
 import getpass
 import os
 import sys
@@ -49,6 +49,18 @@ def main(command: str) -> None:
             from .rag_evaluation import evaluate
 
             print(json.dumps(evaluate(db), indent=2))
+        elif command == "benchmark":
+            import json
+
+            from .benchmark import run_benchmarks
+
+            print(json.dumps(run_benchmarks(), indent=2))
+        elif command == "recover-stale":
+            import json
+
+            from .services import batch_jobs
+
+            print(json.dumps(batch_jobs.recover_stale_jobs(db), indent=2))
         elif command != "init":
             sys.exit(__doc__)
         db.commit()

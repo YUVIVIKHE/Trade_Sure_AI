@@ -265,6 +265,135 @@ def _identical(a: Record, b: Record) -> bool:
     return all(getattr(a, f) == getattr(b, f) for f in FIELDS)
 
 
+def _group_identity_agrees(records: list[Record]) -> bool:
+    first = records[0]
+    for rec in records[1:]:
+        if (rec.isin != first.isin or rec.side != first.side or rec.currency != first.currency
+                or rec.trade_date != first.trade_date or rec.settlement_date != first.settlement_date
+                or (rec.counterparty or "").casefold() != (first.counterparty or "").casefold()):
+            return False
+    return True
+
+
+def _compare_grouped(ref: str, bank_rows: list[Record], broker_rows: list[Record],
+                     rules: RuleConfig) -> Result:
+    """Match grouped partial fills / allocations only when identity & totals strictly agree."""
+    all_rows = bank_rows + broker_rows
+    related = [r.id for r in all_rows]
+    rep_bank, rep_broker = bank_rows[0], broker_rows[0]
+    if any(r.status != VALID or r.quantity is None or r.price is None for r in all_rows):
+        result = Result(ref, PENDING_REVIEW, rep_bank, rep_broker, related_ids=related)
+        result.exposure = None
+        result.explanation = (
+            f"Grouped records ({len(broker_rows)} broker, {len(bank_rows)} bank) contain "
+            "incomplete or unreviewed rows; manual review required.")
+        result.suggested_action = "Review and complete all partial-fill rows before matching."
+        return _finish(result, rules)
+    if not _group_identity_agrees(all_rows):
+        result = Result(ref, PENDING_REVIEW, rep_bank, rep_broker, related_ids=related)
+        result.exposure = None
+        result.explanation = (
+            f"Grouped records ({len(broker_rows)} broker, {len(bank_rows)} bank) have "
+            "conflicting identity fields (ISIN, side, currency, dates, or counterparty).")
+        result.suggested_action = "Route ambiguous allocation group to manual review."
+        return _finish(result, rules)
+
+    bank_qty = sum((r.quantity for r in bank_rows), Decimal("0"))
+    broker_qty = sum((r.quantity for r in broker_rows), Decimal("0"))
+    bank_val = money(sum((r.quantity * r.price for r in bank_rows), Decimal("0")),
+                     rep_bank.currency, rules)
+    broker_val = money(sum((r.quantity * r.price for r in broker_rows), Decimal("0")),
+                       rep_broker.currency, rules)
+    bank_vwap = (bank_val / bank_qty) if bank_qty else Decimal("0")
+    broker_vwap = (broker_val / broker_qty) if broker_qty else Decimal("0")
+
+    qty_rule = rules.fields["quantity"]
+    qty_delta = broker_qty - bank_qty
+    qty_ok = (abs(qty_delta) <= qty_rule.tolerance
+              if qty_rule.mode == "tolerance" and qty_rule.tolerance is not None
+              else qty_delta == 0)
+    price_rule = rules.fields["price"]
+    price_delta = broker_vwap - bank_vwap
+    price_ok = (True if price_rule.mode == "ignore"
+                else abs(price_delta) <= price_rule.tolerance
+                if price_rule.mode == "tolerance" and price_rule.tolerance is not None
+                else price_delta == 0)
+
+    agg_bank = Record(
+        id=rep_bank.id, trade_ref=ref, trade_date=rep_bank.trade_date,
+        settlement_date=rep_bank.settlement_date, side=rep_bank.side, stock=rep_bank.stock,
+        isin=rep_bank.isin, quantity=bank_qty, price=bank_vwap.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP),
+        currency=rep_bank.currency, trade_value=bank_val, counterparty=rep_bank.counterparty,
+        status=VALID,
+    )
+    agg_broker = Record(
+        id=rep_broker.id, trade_ref=ref, trade_date=rep_broker.trade_date,
+        settlement_date=rep_broker.settlement_date, side=rep_broker.side, stock=rep_broker.stock,
+        isin=rep_broker.isin, quantity=broker_qty, price=broker_vwap.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP),
+        currency=rep_broker.currency, trade_value=broker_val, counterparty=rep_broker.counterparty,
+        status=VALID,
+    )
+    diffs: list[Difference] = []
+    if not qty_ok:
+        diffs.append(Difference("quantity", show(bank_qty), show(broker_qty), qty_delta))
+    if not price_ok:
+        diffs.append(Difference("price", show(agg_bank.price), show(agg_broker.price),
+                                agg_broker.price - agg_bank.price))
+    if not diffs:
+        result = Result(ref, MATCHED, agg_bank, agg_broker, related_ids=related,
+                        exposure=Decimal("0"), exposure_currency=rep_bank.currency,
+                        triggered_rules=["grouped_partial_fill_match"])
+        result.explanation = (
+            f"Grouped partial-fill match: {len(broker_rows)} broker fill(s) match "
+            f"{len(bank_rows)} bank record(s) (qty {show(bank_qty)}, value {show(bank_val)} {rep_bank.currency}).")
+        result.suggested_action = "Confirm grouped allocation."
+    else:
+        result = Result(ref, MISMATCH, agg_bank, agg_broker, differences=diffs, related_ids=related,
+                        exposure=abs(broker_val - bank_val), exposure_currency=rep_bank.currency)
+        result.explanation = (
+            f"Grouped partial-fill mismatch ({len(broker_rows)} broker vs {len(bank_rows)} bank): "
+            + ", ".join(f"{d.field} bank={d.bank_value} broker={d.broker_value}" for d in diffs) + ".")
+        result.suggested_action = "Verify missing/excess partial fills and weighted execution price."
+    result.stock = rep_bank.stock or rep_broker.stock
+    _score(result, rules)
+    return result
+
+
+def reconcile_grouped(inbound: list[Record], outbound: list[Record],
+                      rules: RuleConfig | None = None) -> list[Result]:
+    """Reconcile supporting partial-fill / grouped allocations when identity agrees."""
+    rules = rules or RuleConfig()
+    groups: dict[str, dict[str, list[Record]]] = {}
+    orphans: list[Result] = []
+    for side, records in (("inbound", inbound), ("outbound", outbound)):
+        for record in records:
+            if not record.trade_ref:
+                result = _single("(no reference)", record, side, rules)
+                result.status = PROCESSING_ERROR
+                result.explanation = "Record has no trade reference and cannot be paired."
+                result.suggested_action = "Correct the extracted record, then run again."
+                result.exposure = Decimal("0")
+                _score(result, rules)
+                orphans.append(result)
+                continue
+            groups.setdefault(record.trade_ref, {"inbound": [], "outbound": []})[side].append(record)
+
+    results: list[Result] = []
+    for ref, group in groups.items():
+        ours, theirs = group["outbound"], group["inbound"]
+        if ours and theirs and (len(ours) > 1 or len(theirs) > 1):
+            # Identical duplicates remain duplicate alerts; distinct partial fills are grouped.
+            ours_dup = len(ours) > 1 and all(_identical(ours[0], r) for r in ours[1:])
+            theirs_dup = len(theirs) > 1 and all(_identical(theirs[0], r) for r in theirs[1:])
+            if ours_dup or theirs_dup:
+                results.extend(reconcile(theirs, ours, rules))
+            else:
+                results.append(_compare_grouped(ref, ours, theirs, rules))
+        else:
+            results.extend(reconcile(theirs, ours, rules))
+    return results + orphans
+
+
 def reconcile(inbound: list[Record], outbound: list[Record],
               rules: RuleConfig | None = None) -> list[Result]:
     """One result per trade reference, plus one per extra identical copy.

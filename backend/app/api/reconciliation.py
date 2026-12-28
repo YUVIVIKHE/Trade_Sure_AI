@@ -103,7 +103,8 @@ def create(body: BatchCreate, response: Response, user=Depends(require("recon:ru
            idempotency_key: str | None = Header(default=None, max_length=40),
            db: Session = Depends(get_db)):
     batch, created = reconciliation.create_batch(db, user, body.name, body.inbound_document_ids,
-                                                 body.outbound_document_ids, idempotency_key)
+                                                 body.outbound_document_ids, idempotency_key,
+                                                 matching_mode=body.matching_mode)
     if created:
         _queue(db, batch)
     else:

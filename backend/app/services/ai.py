@@ -58,6 +58,74 @@ def available() -> bool:
     return all(provider())
 
 
+def provider_status() -> dict:
+    """Safe, non-secret status summary of the configured AI provider and agent mode."""
+    s = get_settings()
+    key, model = provider()
+    from . import knowledge
+    return {
+        "provider": s.ai_provider,
+        "agent_mode": s.ai_agent_mode,
+        "live_agents_enabled": s.ai_agent_mode == "live" and bool(key and model),
+        "key_configured": bool(key),
+        "model": model or None,
+        "timeout_seconds": s.openai_timeout_seconds,
+        "max_input_chars": s.ai_max_input_chars,
+        "max_retries": s.ai_max_retries,
+        "embedding_status": knowledge.embedding_status(),
+    }
+
+
+def call_agent_model(agent_key: str, payload: dict) -> dict:
+    """Call OpenAI or Gemini for one read-only agent analysis; never mutates state."""
+    from openai import OpenAI
+
+    s = get_settings()
+    key, model = provider()
+    if not key or not model:
+        raise AppError(503, "AI_NOT_CONFIGURED", "Live AI provider credentials or model are missing")
+    serialized = json.dumps(payload, default=str)
+    if len(serialized) > s.ai_max_input_chars:
+        serialized = serialized[:s.ai_max_input_chars]
+    agent_instructions = (
+        f"You are the '{agent_key}' read-only specialist agent inside TradeSure AI.\n"
+        + INSTRUCTIONS
+        + "\nReturn ONLY valid JSON matching the requested schema: "
+          "summary (string), verified_facts (list[str]), hypotheses (list[str]), "
+          "missing_evidence (list[str]), warnings (list[str]), recommended_note (string)."
+    )
+    client = OpenAI(api_key=key, timeout=s.openai_timeout_seconds,
+                    max_retries=s.ai_max_retries,
+                    base_url=GEMINI_URL if s.ai_provider == "gemini" else None)
+
+    class _AgentModelOutput(BaseModel):
+        summary: str
+        verified_facts: list[str] = []
+        hypotheses: list[str] = []
+        missing_evidence: list[str] = []
+        warnings: list[str] = []
+        recommended_note: str = ""
+
+    try:
+        if s.ai_provider == "gemini":
+            reply = client.chat.completions.parse(
+                model=model, response_format=_AgentModelOutput,
+                messages=[{"role": "system", "content": agent_instructions},
+                          {"role": "user", "content": serialized}])
+            output = reply.choices[0].message.parsed
+        else:
+            output = client.responses.parse(
+                model=model, instructions=agent_instructions, store=False,
+                input=serialized, text_format=_AgentModelOutput).output_parsed
+    except Exception as exc:
+        # Never propagate raw exception text that could contain API keys or auth headers.
+        raise AppError(502, "AI_PROVIDER_ERROR",
+                       f"AI provider call failed ({type(exc).__name__})") from None
+    if output is None:
+        raise AppError(502, "AI_EMPTY_OUTPUT", "AI provider returned no structured output")
+    return output.model_dump()
+
+
 def evidence(db: Session, case: Case) -> tuple[dict, list[dict]]:
     r = case.result
 
@@ -116,14 +184,24 @@ def call_model(data: dict) -> Investigation:
 def investigate(db: Session, user: User, case_id: str, idempotency_key: str | None = None) -> AiAnalysis:
     case = workflow.get_case(db, case_id)
     run, results = agent_investigation.run_investigation(db, user, case_id, idempotency_key)
-    if not results or run.status in {"FAILED", "CANCELLED", "QUEUED", "RUNNING"}:
+    if not results:
         latest = db.scalar(select(AiAnalysis).where(AiAnalysis.case_id == case_id,
             AiAnalysis.output["investigation_id"].as_string() == run.id)
             .order_by(AiAnalysis.created_at.desc()).limit(1))
         if latest:
             return latest
-        # An in-flight or cancelled run has no new final analysis record.
-        raise AppError(409, "INVESTIGATION_INCOMPLETE", "Investigation has no completed result yet")
+        if run.status in {"COMPLETED", "NEEDS_HUMAN_REVIEW"}:
+            # Reconstruct findings from persisted executions on concurrent/idempotent replay.
+            from ..models import AgentExecution
+            persisted = db.scalars(select(AgentExecution).where(
+                AgentExecution.run_id == run.id).order_by(AgentExecution.started_at)).all()
+            results = {
+                row.agent_key: agent_investigation.AgentFinding.model_validate(row.result)
+                for row in persisted if row.result
+            }
+        if not results or run.status in {"FAILED", "CANCELLED", "QUEUED", "RUNNING"}:
+            # An in-flight, failed, or cancelled run has no new final analysis record.
+            raise AppError(409, "INVESTIGATION_INCOMPLETE", "Investigation has no completed result yet")
     # Reuse the existing analysis record consumed by email drafting and case history.
     # This representation is plainly labeled local and contains no model-generated text.
     recommendation = run.recommendation or {}
@@ -131,8 +209,9 @@ def investigate(db: Session, user: User, case_id: str, idempotency_key: str | No
     facts = recommendation.get("verified_facts", [])
     hypotheses = recommendation.get("hypotheses", [])
     citations = finding.get("policy_citations", [])
+    run_mode = run.execution_mode or "LOCAL_RULES"
     result = {
-        "execution_mode": "LOCAL_RULES", "investigation_id": run.id,
+        "execution_mode": run_mode, "investigation_id": run.id,
         "issue_summary": case.result.explanation,
         "detailed_explanation": recommendation.get("summary", "Investigation ended without a recommendation."),
         "verified_facts": facts, "root_cause_hypotheses": hypotheses,
@@ -149,7 +228,9 @@ def investigate(db: Session, user: User, case_id: str, idempotency_key: str | No
     source_rows = [{"source_id": s["chunk_id"], "title": s["document_title"],
                     "section": s["source_location"], "document_id": s["document_id"],
                     "document_version": s["document_version"]} for s in citations]
-    analysis = AiAnalysis(case_id=case.id, model="local-rules/seven-agent-v1", output=result,
+    model_label = ("local-rules/seven-agent-v1" if run_mode == "LOCAL_RULES"
+                   else f"{run_mode.lower()}/{provider()[1] or 'configured'}")
+    analysis = AiAnalysis(case_id=case.id, model=model_label, output=result,
                           sources=source_rows, created_by=user.id)
     db.add(analysis)
     db.flush()

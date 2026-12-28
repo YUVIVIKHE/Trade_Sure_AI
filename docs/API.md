@@ -89,3 +89,49 @@ It does not recalculate authoritative financial facts.
 
 See [Evidence Passport data contract](EVIDENCE_DATA_CONTRACT.md) for field semantics,
 source provenance, integrity status and missing-data disclosures.
+
+## Phase 16 — Settlement validation and explainable risk intelligence
+
+Readiness (`READY` | `BLOCKED`) is reported separately from actual settlement
+(`NOT_SETTLED` | `SETTLEMENT_PENDING` | `SETTLED` | `FAILED`).
+
+- `GET/POST /api/v1/settlement/calendars` — list or create versioned market holiday calendars (draft).
+- `POST /api/v1/settlement/calendars/{id}/approve` — maker-checker approval (`approvals:decide`, creator blocked).
+- `POST /api/v1/settlement/calendars/{id}/archive` — archive a calendar version.
+- `GET/POST /api/v1/settlement/instructions` — list or create versioned standing settlement instructions (SSI).
+- `POST /api/v1/settlement/instructions/{id}/approve` — maker-checker SSI approval.
+- `POST /api/v1/settlement/instructions/{id}/archive` — archive or mark an SSI expired.
+- `POST /api/v1/settlement/results/{result_id}/assess` — run deterministic settlement validation and persist versioned assessment.
+- `GET /api/v1/settlement/results/{result_id}` — latest assessment plus version history.
+- `GET /api/v1/settlement/summary` — portfolio readiness summary including zero-difference-but-blocked count.
+- `GET/PUT /api/v1/risk/config` — read or version explainable operational risk scoring weights.
+- `POST /api/v1/risk/results/{result_id}/assess` — compute and persist explainable risk score (0–100 + factors).
+- `GET /api/v1/risk/results/{result_id}` — latest score plus history.
+- `GET /api/v1/risk/summary` and `GET /api/v1/risk/cases` — portfolio distribution and ranked risk queue.
+
+## Phase 17 — Broker email automation
+
+Outbound messages default to safe `sandbox` mode (`EMAIL_MODE=sandbox`) and require
+independent maker-checker approval before dispatch.
+
+- `GET /api/v1/broker-comms/status` — non-secret mail mode, SMTP/IMAP config status, allowlist, limits.
+- `GET /api/v1/broker-comms/messages` and `GET /api/v1/broker-comms/messages/{id}` — unified inbox/outbox history.
+- `POST /api/v1/broker-comms/outbound/draft` and `PATCH /api/v1/broker-comms/messages/{id}` — draft and edit broker queries.
+- `POST /api/v1/broker-comms/messages/{id}/request-approval`, `/approve`, `/reject` — maker-checker approval gate.
+- `POST /api/v1/broker-comms/messages/{id}/send` and `/retry` — single idempotent delivery with allowlist and bounded retries.
+- `POST /api/v1/broker-comms/inbound/sandbox` and `/inbound/eml` — deduplicated inbound ingestion and case correlation.
+- `POST /api/v1/broker-comms/inbound/poll` — poll configured IMAP mailbox (`503` if unconfigured).
+- `POST /api/v1/broker-comms/messages/{id}/correlate` — manually correlate ambiguous/unmatched inbound messages.
+- `POST /api/v1/broker-comms/messages/{id}/process-amendment` — extract attached confirmation and link amendment evidence without auto-approving.
+
+## Phase 18 — Batch reconciliation and historical intelligence
+
+- `POST /api/v1/reconciliation/batches` now accepts `matching_mode`: `"STANDARD"` (default) or `"GROUPED"` (partial fills/allocations matched strictly when all identity fields and totals agree).
+- `POST /api/v1/batches/bulk-import` — multi-file persistent import job with deduplication, progress, partial failure tracking, idempotency, and optional auto-reconciliation.
+- `GET /api/v1/batches/jobs`, `GET /api/v1/batches/jobs/{id}`, `/retry`, `/cancel`, and `POST /api/v1/batches/jobs/recover-stale`.
+- `GET /api/v1/intelligence/brokers`, `GET /api/v1/intelligence/summary` — broker exception rates, open age, resolution time, recurring categories derived from stored records.
+- `GET /api/v1/intelligence/cases/{case_id}/similar-resolutions` — approved historical resolutions surfaced as supporting evidence only (`automatic_proof: false`).
+
+## AI provider status
+
+- `GET /api/v1/ai/provider-status` — non-secret provider, agent mode (`local` | `live`), model, timeout/retry budgets, and embedding status.

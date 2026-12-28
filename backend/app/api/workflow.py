@@ -294,6 +294,12 @@ def retry_investigation(run_id: str, user=Depends(require("ai:use")), db: Sessio
     return agent_investigation.serialize_run(db, run)
 
 
+@router.get("/ai/provider-status")
+def ai_provider_status(user=Depends(read)):
+    """Safe non-secret status of configured AI provider, live agent mode, and embeddings."""
+    return ai.provider_status()
+
+
 @router.post("/ai/explain")
 def explain(body: CaseRef, user=Depends(read), db: Session = Depends(get_db)):
     """The deterministic explanation; works whether or not AI is configured."""

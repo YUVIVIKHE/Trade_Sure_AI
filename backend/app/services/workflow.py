@@ -386,6 +386,14 @@ def reverify(db: Session, user: User, case_id: str) -> Case:
         blockers.append("Broker confirmation is excluded or requires review")
     if evaluated.status != matching.MATCHED:
         blockers.append(evaluated.explanation)
+    # Phase 16: when SSI or settlement calendar reference data exists for this trade,
+    # missing/expired/conflicting SSI or holiday conflicts block resolution even at 0 exposure.
+    from . import risk, settlement
+    settlement_check = None
+    if settlement.has_settlement_context(db, result):
+        settlement_check = settlement.assess_result(db, result.id, persist=False)
+        if settlement_check["readiness_status"] == "BLOCKED":
+            blockers.extend(settlement_check["blocking_reasons"])
     passed = not blockers
     exposure = evaluated.exposure
     verification = {
@@ -404,6 +412,8 @@ def reverify(db: Session, user: User, case_id: str) -> Case:
         "trade_versions": {t.id: t.revision for t in (bank, broker) if t},
         "document_versions": {t.document_id: t.document.sha256 for t in (bank, broker) if t},
         "approved_action_id": case.approved_action_id,
+        "settlement_readiness": settlement_check["readiness_status"] if settlement_check else None,
+        "settlement_blocking_reasons": settlement_check["blocking_reasons"] if settlement_check else [],
     }
     old = case.reverification or {}
     history = [*old.get("history", []), {k: v for k, v in verification.items()}]
@@ -418,6 +428,12 @@ def reverify(db: Session, user: User, case_id: str) -> Case:
                  result=verification, original_exposure=str(result.exposure),
                  rule_version=rules.version)
     db.commit()
+    if settlement_check:
+        try:
+            settlement.assess_result(db, result.id, user=user, persist=True)
+            risk.assess_result(db, result.id, user=user, persist=True)
+        except Exception:
+            db.rollback()
     return case
 
 

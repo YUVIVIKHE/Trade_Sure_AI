@@ -90,6 +90,11 @@ def lifecycle(result_id: str, user: User = Depends(current_user), db: Session = 
     noncorrective_approval = latest_approval and latest_approval.status == "APPROVED" and not corrective_approval
     verified = bool(case and (case.reverification or {}).get("state") == "RECONCILED")
     failed_reverify = bool(case and (case.reverification or {}).get("state") == "REVERIFICATION_FAILED")
+    from ..services import settlement as settlement_svc
+    settle_row = settlement_svc.latest_assessment(db, result.id)
+    settle_blocked = bool(result.financial_flags) or bool(settle_row and settle_row.readiness_status == "BLOCKED")
+    settle_state = "BLOCKED" if settle_blocked else "DONE" if (settle_row or completed) else "PENDING"
+    settle_action = ("Resolve settlement readiness blockers" if (settle_row and settle_row.readiness_status == "BLOCKED") else None)
     stages = [
         stage(1, "Dashboard / case initialization", "DONE" if completed else "PENDING", "batch and result records"),
         stage(2, "Document Upload", "DONE" if docs else "PENDING", "source documents"),
@@ -99,7 +104,7 @@ def lifecycle(result_id: str, user: User = Depends(current_user), db: Session = 
         stage(6, "OMS / Internal Record Selection", "DONE" if result.bank_trade_id else "BLOCKED" if completed else "PENDING", "reconciliation result internal record reference", "Resolve ambiguous internal record" if not result.bank_trade_id and not clean else None),
         stage(7, "Trade Matching", "DONE" if completed else "RUNNING" if batch.status == "RUNNING" else "PENDING", "deterministic reconciliation result"),
         stage(8, "Discrepancy Detection", "DONE" if completed else "PENDING", "result status and differences"),
-        stage(9, "Settlement Validation", "BLOCKED" if result.financial_flags else "DONE" if completed else "PENDING", "existing result financial flags and settlement date checks"),
+        stage(9, "Settlement Validation", settle_state, "settlement readiness assessments, SSI versions, calendars and financial flags", settle_action),
         stage(10, "Exception Creation", "SKIPPED" if clean else "DONE" if case else "PENDING", "case exists only for non-matched results"),
         stage(11, "AI Investigation", "SKIPPED" if clean else "DONE" if analyses else "PENDING", "persisted AI analysis", "Run investigation" if case and not analyses else None),
         stage(12, "Supervisor Approval", "SKIPPED" if clean else "WAITING" if pending_approval else "DONE" if any(a.status == "APPROVED" for a in approvals) else "PENDING", "approval request history", "Independent supervisor decision" if pending_approval else None),

@@ -192,6 +192,10 @@ class Batch(Base):
     summary: Mapped[dict | None] = mapped_column(Json)
     error: Mapped[str | None] = mapped_column(Text)
     idempotency_key: Mapped[str | None] = mapped_column(String(80), unique=True)
+    matching_mode: Mapped[str] = mapped_column(String(24), default="STANDARD")
+    attempts: Mapped[int] = mapped_column(default=0)
+    max_attempts: Mapped[int] = mapped_column(default=3)
+    progress_pct: Mapped[int] = mapped_column(default=0)
     created_by: Mapped[str] = fk("users.id")
     created_at: Mapped[datetime] = ts(index=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -491,3 +495,191 @@ class WorkflowEvent(Base):
     dedup_key: Mapped[str] = mapped_column(String(180), unique=True)
     details: Mapped[dict] = mapped_column(Json, default=dict)
     at: Mapped[datetime] = ts(index=True)
+
+
+class SettlementCalendar(Base):
+    """Versioned market holiday calendar; maker-checker controlled."""
+    __tablename__ = "settlement_calendars"
+    id: Mapped[str] = pk()
+    market: Mapped[str] = mapped_column(String(40), index=True)
+    currency: Mapped[str] = mapped_column(String(3), index=True)
+    version: Mapped[int] = mapped_column(default=1)
+    name: Mapped[str] = mapped_column(String(120))
+    settlement_cycle_days: Mapped[int] = mapped_column(default=1)
+    weekend_days: Mapped[list] = mapped_column(Json, default=lambda: [5, 6])
+    holidays: Mapped[list] = mapped_column(Json, default=list)
+    effective_from: Mapped[date | None] = mapped_column(Date)
+    effective_to: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(20), default="DRAFT", index=True)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = fk("users.id")
+    approved_by: Mapped[str | None] = fk("users.id")
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = ts()
+    __table_args__ = (
+        UniqueConstraint("market", "currency", "version", name="uq_settlement_calendar_version"),
+        CheckConstraint("approved_by IS NULL OR approved_by <> created_by",
+                        name="ck_calendar_maker_checker"),
+    )
+
+
+class SettlementInstruction(Base):
+    """Versioned standing settlement instructions (SSI); maker-checker controlled."""
+    __tablename__ = "settlement_instructions"
+    id: Mapped[str] = pk()
+    family_id: Mapped[str] = mapped_column(String(36), index=True, default=uid)
+    version: Mapped[int] = mapped_column(default=1)
+    broker_id: Mapped[str | None] = fk("brokers.id", index=True)
+    counterparty: Mapped[str] = mapped_column(String(200), index=True)
+    currency: Mapped[str] = mapped_column(String(3), index=True)
+    market: Mapped[str] = mapped_column(String(40), default="DEFAULT", index=True)
+    security_isin: Mapped[str | None] = mapped_column(String(12), index=True)
+    account_number: Mapped[str] = mapped_column(String(80))
+    beneficiary_name: Mapped[str] = mapped_column(String(200))
+    bic_swift: Mapped[str] = mapped_column(String(20), default="")
+    depository: Mapped[str] = mapped_column(String(80), default="")
+    settlement_cycle_days: Mapped[int] = mapped_column(default=1)
+    effective_from: Mapped[date] = mapped_column(Date)
+    effective_to: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(20), default="DRAFT", index=True)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = fk("users.id")
+    approved_by: Mapped[str | None] = fk("users.id")
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = ts()
+    __table_args__ = (
+        UniqueConstraint("family_id", "version", name="uq_ssi_family_version"),
+        CheckConstraint("approved_by IS NULL OR approved_by <> created_by",
+                        name="ck_ssi_maker_checker"),
+    )
+
+
+class SettlementAssessment(Base):
+    """Versioned settlement readiness evaluation; kept distinct from actual settlement."""
+    __tablename__ = "settlement_assessments"
+    id: Mapped[str] = pk()
+    result_id: Mapped[str] = fk("reconciliation_results.id", index=True)
+    case_id: Mapped[str | None] = fk("workflow_cases.id", index=True)
+    version: Mapped[int]
+    readiness_status: Mapped[str] = mapped_column(String(20), index=True)
+    actual_settlement_status: Mapped[str] = mapped_column(String(24), default="NOT_SETTLED", index=True)
+    ssi_id: Mapped[str | None] = fk("settlement_instructions.id")
+    ssi_version: Mapped[int | None]
+    calendar_id: Mapped[str | None] = fk("settlement_calendars.id")
+    calendar_version: Mapped[int | None]
+    rule_version: Mapped[int] = mapped_column(default=1)
+    checks: Mapped[list] = mapped_column(Json, default=list)
+    blocking_reasons: Mapped[list] = mapped_column(Json, default=list)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    input_hash: Mapped[str] = mapped_column(String(64), index=True)
+    evaluated_by: Mapped[str | None] = fk("users.id")
+    evaluated_at: Mapped[datetime] = ts(index=True)
+    __table_args__ = (
+        UniqueConstraint("result_id", "version", name="uq_settlement_assessment_version"),
+    )
+
+
+class RiskScoringConfig(Base):
+    """Versioned explainable operational risk scoring weights."""
+    __tablename__ = "risk_scoring_configs"
+    id: Mapped[str] = pk()
+    version: Mapped[int] = mapped_column(unique=True)
+    config: Mapped[dict] = mapped_column(Json)
+    note: Mapped[str] = mapped_column(String(300), default="")
+    created_by: Mapped[str | None] = fk("users.id")
+    created_at: Mapped[datetime] = ts()
+
+
+class RiskAssessment(Base):
+    """Versioned explainable operational risk score and factor breakdown."""
+    __tablename__ = "risk_assessments"
+    id: Mapped[str] = pk()
+    result_id: Mapped[str] = fk("reconciliation_results.id", index=True)
+    case_id: Mapped[str | None] = fk("workflow_cases.id", index=True)
+    version: Mapped[int]
+    config_version: Mapped[int] = mapped_column(default=1)
+    score: Mapped[int] = mapped_column(index=True)
+    band: Mapped[str] = mapped_column(String(12), index=True)
+    factors: Mapped[list] = mapped_column(Json, default=list)
+    exposure: Mapped[Decimal | None] = mapped_column(Num)
+    exposure_currency: Mapped[str | None] = mapped_column(String(3))
+    deadline_date: Mapped[date | None] = mapped_column(Date)
+    case_age_hours: Mapped[int] = mapped_column(default=0)
+    settlement_blocked: Mapped[bool] = mapped_column(default=False)
+    failed_reverifications: Mapped[int] = mapped_column(default=0)
+    input_hash: Mapped[str] = mapped_column(String(64), index=True)
+    evaluated_by: Mapped[str | None] = fk("users.id")
+    evaluated_at: Mapped[datetime] = ts(index=True)
+    __table_args__ = (
+        UniqueConstraint("result_id", "version", name="uq_risk_assessment_version"),
+    )
+
+
+class BrokerMessage(Base):
+    """Inbound/outbound broker communication record with dedup and maker-checker approval."""
+    __tablename__ = "broker_messages"
+    id: Mapped[str] = pk()
+    direction: Mapped[str] = mapped_column(String(10), index=True)
+    channel: Mapped[str] = mapped_column(String(12), default="SANDBOX")
+    case_id: Mapped[str | None] = fk("workflow_cases.id", index=True)
+    result_id: Mapped[str | None] = fk("reconciliation_results.id", index=True)
+    draft_id: Mapped[str | None] = fk("email_drafts.id")
+    broker_id: Mapped[str | None] = fk("brokers.id", index=True)
+    message_id: Mapped[str] = mapped_column(String(255), unique=True)
+    in_reply_to: Mapped[str | None] = mapped_column(String(255), index=True)
+    thread_key: Mapped[str | None] = mapped_column(String(120), index=True)
+    from_address: Mapped[str] = mapped_column(String(254), default="")
+    to_address: Mapped[str] = mapped_column(String(254), default="")
+    subject: Mapped[str] = mapped_column(String(300), default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    attachments: Mapped[list] = mapped_column(Json, default=list)
+    status: Mapped[str] = mapped_column(String(24), index=True)
+    dedup_hash: Mapped[str] = mapped_column(String(64), index=True)
+    correlation_status: Mapped[str] = mapped_column(String(20), default="NOT_APPLICABLE", index=True)
+    correlation_notes: Mapped[str] = mapped_column(Text, default="")
+    approval_requested_by: Mapped[str | None] = fk("users.id")
+    approved_by: Mapped[str | None] = fk("users.id")
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_comment: Mapped[str | None] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(default=0)
+    max_attempts: Mapped[int] = mapped_column(default=3)
+    next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[str | None] = fk("users.id")
+    created_at: Mapped[datetime] = ts(index=True)
+    updated_at: Mapped[datetime] = ts(onupdate=now)
+    __table_args__ = (
+        CheckConstraint(
+            "approved_by IS NULL OR approval_requested_by IS NULL "
+            "OR approved_by <> approval_requested_by",
+            name="ck_broker_msg_maker_checker"),
+    )
+
+
+class BulkImportJob(Base):
+    """Persistent multi-file import and optional reconciliation batch orchestration job."""
+    __tablename__ = "bulk_import_jobs"
+    id: Mapped[str] = pk()
+    name: Mapped[str] = mapped_column(String(120), default="Bulk import")
+    status: Mapped[str] = mapped_column(String(20), default="QUEUED", index=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(100), unique=True)
+    total_files: Mapped[int] = mapped_column(default=0)
+    processed_files: Mapped[int] = mapped_column(default=0)
+    succeeded_files: Mapped[int] = mapped_column(default=0)
+    failed_files: Mapped[int] = mapped_column(default=0)
+    duplicate_files: Mapped[int] = mapped_column(default=0)
+    items: Mapped[list] = mapped_column(Json, default=list)
+    batch_id: Mapped[str | None] = fk("reconciliation_batches.id", index=True)
+    auto_reconcile: Mapped[bool] = mapped_column(default=False)
+    matching_mode: Mapped[str] = mapped_column(String(24), default="STANDARD")
+    attempts: Mapped[int] = mapped_column(default=0)
+    max_attempts: Mapped[int] = mapped_column(default=3)
+    progress_pct: Mapped[int] = mapped_column(default=0)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[str] = fk("users.id")
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = ts(index=True)
+    updated_at: Mapped[datetime] = ts(onupdate=now)

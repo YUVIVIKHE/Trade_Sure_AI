@@ -42,15 +42,30 @@ class Settings(BaseSettings):
     openai_model: str = ""
     openai_timeout_seconds: float = 45.0
     ai_provider: str = "openai"  # openai | gemini
+    ai_agent_mode: str = "local"  # local | live
+    ai_max_input_chars: int = 24000
+    ai_max_retries: int = 1
     gemini_api_key: str = ""
     gemini_model: str = ""
+    knowledge_embedding_api_key: str = ""
+    knowledge_embedding_api_model: str = ""
 
+    email_mode: str = "sandbox"  # sandbox | smtp
+    email_allowed_domains: str = ""
+    email_max_attachment_mb: int = 10
+    email_max_retries: int = 3
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_username: str = ""
     smtp_password: str = ""
     smtp_from: str = ""
     smtp_starttls: bool = True
+    imap_host: str = ""
+    imap_port: int = 993
+    imap_username: str = ""
+    imap_password: str = ""
+    imap_folder: str = "INBOX"
+    imap_use_ssl: bool = True
 
     login_rate_limit_per_minute: int = 10
 
@@ -68,8 +83,16 @@ class Settings(BaseSettings):
                 problems.append("CORS_ORIGINS must not contain *")
             if "change-me" in self.secret_key:
                 problems.append("SECRET_KEY is still the placeholder")
+            if self.email_mode not in ("sandbox", "smtp"):
+                problems.append("EMAIL_MODE must be sandbox or smtp")
+            if self.ai_agent_mode not in ("local", "live"):
+                problems.append("AI_AGENT_MODE must be local or live")
             if problems:
                 raise ValueError("Unsafe production settings: " + "; ".join(problems))
+        if self.email_mode not in ("sandbox", "smtp"):
+            raise ValueError("EMAIL_MODE must be sandbox or smtp")
+        if self.ai_agent_mode not in ("local", "live"):
+            raise ValueError("AI_AGENT_MODE must be local or live")
         return self
 
 

@@ -62,6 +62,7 @@ class BatchCreate(In):
     name: str = Field(default="", max_length=120)
     inbound_document_ids: list[str] = Field(max_length=50)
     outbound_document_ids: list[str] = Field(max_length=50)
+    matching_mode: Literal["STANDARD", "GROUPED"] = "STANDARD"
 
 
 class CaseUpdate(In):
@@ -134,3 +135,77 @@ class RulesUpdate(In):
 
 class ResetRequest(In):
     confirm: Literal["RESET"]
+
+
+class SettlementCalendarCreate(In):
+    market: str = Field(min_length=1, max_length=40)
+    currency: str = Field(min_length=3, max_length=3)
+    name: str = Field(min_length=1, max_length=120)
+    settlement_cycle_days: int = Field(default=1, ge=0, le=10)
+    weekend_days: list[int] = Field(default_factory=lambda: [5, 6], max_length=7)
+    holidays: list[date] = Field(default_factory=list, max_length=500)
+    effective_from: date | None = None
+    effective_to: date | None = None
+    notes: str = Field(default="", max_length=2000)
+
+
+class SettlementInstructionCreate(In):
+    family_id: str | None = Field(default=None, max_length=36)
+    broker_id: str | None = Field(default=None, max_length=36)
+    counterparty: str = Field(min_length=1, max_length=200)
+    currency: str = Field(min_length=3, max_length=3)
+    market: str = Field(default="DEFAULT", min_length=1, max_length=40)
+    security_isin: str | None = Field(default=None, max_length=12)
+    account_number: str = Field(min_length=1, max_length=80)
+    beneficiary_name: str = Field(min_length=1, max_length=200)
+    bic_swift: str = Field(default="", max_length=20)
+    depository: str = Field(default="", max_length=80)
+    settlement_cycle_days: int = Field(default=1, ge=0, le=10)
+    effective_from: date
+    effective_to: date | None = None
+    notes: str = Field(default="", max_length=2000)
+
+
+class SettlementAssessRequest(In):
+    market: str | None = Field(default=None, max_length=40)
+    broker_ssi: dict[str, Any] | None = None
+    actual_settlement_status: Literal["NOT_SETTLED", "SETTLEMENT_PENDING", "SETTLED", "FAILED"] | None = None
+
+
+class RiskConfigUpdate(In):
+    config: dict[str, Any]
+    note: str = Field(min_length=3, max_length=300)
+
+
+class BrokerDraftCreate(In):
+    case_id: str
+    to_address: str | None = Field(default=None, max_length=254)
+    subject: str | None = Field(default=None, max_length=300)
+    body: str | None = Field(default=None, max_length=20000)
+    use_ai: bool = False
+
+
+class BrokerMessageEdit(In):
+    to_address: str = Field(max_length=254)
+    subject: str = Field(min_length=1, max_length=300)
+    body: str = Field(min_length=1, max_length=20000)
+
+
+class BrokerInboundAttachment(In):
+    filename: str = Field(min_length=1, max_length=255)
+    content_base64: str = Field(min_length=1)
+
+
+class BrokerInboundSandbox(In):
+    from_address: str = Field(min_length=3, max_length=254)
+    to_address: str = Field(default="reconcile@sandbox.local", max_length=254)
+    subject: str = Field(min_length=1, max_length=300)
+    body: str = Field(default="", max_length=50000)
+    message_id: str | None = Field(default=None, max_length=255)
+    in_reply_to: str | None = Field(default=None, max_length=255)
+    attachments: list[BrokerInboundAttachment] = Field(default_factory=list, max_length=10)
+
+
+class BrokerCorrelateRequest(In):
+    case_id: str
+    note: str = Field(default="", max_length=1000)

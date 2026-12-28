@@ -12,7 +12,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from starlette.exceptions import HTTPException
 
-from .api import activity, admin, auth, documents, passports, reconciliation, workflow
+from .api import (activity, admin, analytics, auth, broker_comms, documents,
+                  intelligence, passports, reconciliation, workflow)
 from .core.config import get_settings
 from .core.context import client_ip, correlation_id, setup_logging
 from .core.db import engine
@@ -99,7 +100,8 @@ def create_app() -> FastAPI:
     async def http_error(request, exc: HTTPException):
         return error(exc.status_code, "HTTP_ERROR", str(exc.detail))
 
-    for module in (auth, documents, reconciliation, workflow, admin, activity, passports):
+    for module in (auth, documents, reconciliation, workflow, admin, activity, passports,
+                   intelligence, broker_comms, analytics):
         app.include_router(module.router, prefix="/api/v1")
 
     @app.get("/health/live", tags=["Health"])
@@ -120,6 +122,13 @@ def create_app() -> FastAPI:
             checks["queue"] = "ok"
         except redis.RedisError:
             checks["queue"] = "unavailable"
+        try:
+            if settings.storage_backend == "local":
+                from pathlib import Path
+                Path(settings.storage_path).mkdir(parents=True, exist_ok=True)
+            checks["storage"] = "ok"
+        except Exception:
+            checks["storage"] = "unavailable"
         healthy = all(v == "ok" for v in checks.values())
         return JSONResponse(status_code=200 if healthy else 503, content=checks)
 

@@ -333,10 +333,45 @@ def build(db: Session, result_id: str) -> dict:
     approvals = _approval_data(db, case, approvals_raw)
     amendment_history = _amendments(db, amendments_raw)
 
-    settlement = {"status": "not_recorded", "source": None, "available_fields": {
-        "trade_date": bank_snapshot.get("trade_date"),
-        "settlement_date": bank_snapshot.get("settlement_date"),
-        "blocking_conditions": (case.reverification or {}).get("blocking_conditions", []) if case else []}}
+    from . import history, risk, settlement
+    from ..models import BrokerMessage
+
+    settle_hist = settlement.history(db, result.id)
+    settle_latest = settle_hist[0] if settle_hist else settlement.assess_result(db, result.id, persist=False)
+    settlement_block = {
+        "status": settle_latest["readiness_status"],
+        "readiness_status": settle_latest["readiness_status"],
+        "actual_settlement_status": settle_latest["actual_settlement_status"],
+        "ssi_id": settle_latest.get("ssi_id"),
+        "ssi_version": settle_latest.get("ssi_version"),
+        "calendar_id": settle_latest.get("calendar_id"),
+        "calendar_version": settle_latest.get("calendar_version"),
+        "blocking_reasons": settle_latest.get("blocking_reasons", []),
+        "checks": settle_latest.get("checks", []),
+        "summary": settle_latest.get("summary", ""),
+        "history_count": len(settle_hist),
+        "available_fields": {
+            "trade_date": bank_snapshot.get("trade_date"),
+            "settlement_date": bank_snapshot.get("settlement_date"),
+            "blocking_conditions": (case.reverification or {}).get("blocking_conditions", []) if case else [],
+        },
+        "no_real_settlement_note": "Readiness is reported separately from actual settlement; no funds/securities transfer occurred.",
+    }
+    risk_hist = risk.history(db, result.id)
+    risk_latest = risk_hist[0] if risk_hist else risk.assess_result(db, result.id, persist=False)
+    risk_block = {**risk_latest, "history_count": len(risk_hist)}
+    broker_msgs = list(db.scalars(select(BrokerMessage).where(
+        BrokerMessage.case_id == case.id).order_by(BrokerMessage.created_at.desc()).limit(25))) if case else []
+    comms_block = [{
+        "id": m.id, "direction": m.direction, "channel": m.channel,
+        "status": m.status, "message_id": m.message_id,
+        "from_address": m.from_address, "to_address": m.to_address,
+        "subject": m.subject, "correlation_status": m.correlation_status,
+        "attachment_count": len(m.attachments or []),
+        "sent_at": m.sent_at.isoformat() if m.sent_at else None,
+        "received_at": m.received_at.isoformat() if m.received_at else None,
+    } for m in broker_msgs]
+    historical_block = history.similar_resolutions(db, result_id=result.id, limit=3)
     responsible = _user(db, case.assignee_id) if case and case.assignee_id else None
     outcome = _outcome(result, case)
 
@@ -458,7 +493,10 @@ def build(db: Session, result_id: str) -> dict:
                                  "ambiguous_trade_ids": result.related_trade_ids or [],
                                  "selected_trade_ids": [item for item in (result.bank_trade_id, result.broker_trade_id) if item],
                                  "rejected_candidate_trade_ids": []},
-            "financial_evidence": financial, "settlement_validation": settlement,
+            "financial_evidence": financial, "settlement_validation": settlement_block,
+            "risk_assessment": risk_block,
+            "broker_communications": comms_block,
+            "historical_evidence": historical_block,
             "exception": ({"id": case.id, "status": case.status,
                            "assigned_to": responsible, "resolution_notes": case.resolution_notes,
                            "updated_at": case.updated_at.isoformat()} if case else None),

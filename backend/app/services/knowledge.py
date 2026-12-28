@@ -55,8 +55,34 @@ class LocalSentenceTransformerProvider:
         return self.model.encode(texts, normalize_embeddings=True, convert_to_numpy=True).tolist()
 
 
+class RemoteEmbeddingProvider:
+    """Opt-in OpenAI/Gemini compatible embedding provider; never called in local mode."""
+    def __init__(self, provider_name: str, api_key: str, model_id: str):
+        from openai import OpenAI
+
+        base_url = "https://generativelanguage.googleapis.com/v1beta/openai/" if provider_name == "gemini" else None
+        self.client = OpenAI(api_key=api_key, timeout=30.0, max_retries=1, base_url=base_url)
+        self.model_id = model_id
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        response = self.client.embeddings.create(model=self.model_id, input=texts)
+        return [item.embedding for item in response.data]
+
+
 @lru_cache(maxsize=2)
 def _load_embedding_provider(model_id: str) -> EmbeddingProvider | None:
+    settings = get_settings()
+    if settings.knowledge_embedding_provider in ("openai", "gemini"):
+        key = (settings.knowledge_embedding_api_key
+               or (settings.gemini_api_key if settings.knowledge_embedding_provider == "gemini"
+                   else settings.openai_api_key))
+        target_model = settings.knowledge_embedding_api_model or model_id
+        if not key or not target_model:
+            return None
+        try:
+            return RemoteEmbeddingProvider(settings.knowledge_embedding_provider, key, target_model)
+        except Exception:
+            return None
     try:
         return LocalSentenceTransformerProvider(model_id)
     except (ImportError, OSError, ValueError, RuntimeError):

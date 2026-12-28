@@ -16,7 +16,22 @@ ALIASES = {
     "trade_value": ("trade value", "value", "amount", "consideration", "gross value"),
     "counterparty": ("counterparty", "broker", "counter party", "broker name"),
 }
+# Optional SSI/settlement columns preserved verbatim in Trade.raw for Phase 16 validation.
+# Kept separate from ALIASES so core header detection (is_header / field_for) stays unchanged.
+EXTRA_SSI_ALIASES = {
+    "account_number": ("account number", "settlement account", "ssi account", "account no", "account"),
+    "beneficiary_name": ("beneficiary name", "beneficiary", "account name"),
+    "bic_swift": ("bic swift", "bic", "swift code", "swift"),
+    "depository": ("depository", "custodian", "clearing house"),
+    "market": ("market", "exchange", "venue"),
+}
 _LOOKUP = {alias: name for name, aliases in ALIASES.items() for alias in aliases}
+_SSI_LOOKUP = {alias: name for name, aliases in EXTRA_SSI_ALIASES.items() for alias in aliases}
+
+
+def _ssi_field_for(header) -> str | None:
+    key = re.sub(r"[^a-z]+", " ", str(header or "").lower()).strip()
+    return _SSI_LOOKUP.get(key)
 
 
 def field_for(header) -> str | None:
@@ -40,14 +55,23 @@ def is_header(mapping: dict) -> bool:
 def records_from_rows(rows, page=1, confidences=None, mapping=None):
     """Returns (records, mapping). `mapping` carries a header over to later pages."""
     records = []
+    ssi_map: dict[int, str] = {}
     for number, row in enumerate(rows):
         found = header_map(row)
         if is_header(found):
             mapping = found
+            ssi_map = {}
+            for index, cell in enumerate(row):
+                ssi_name = _ssi_field_for(cell)
+                if ssi_name and ssi_name not in ssi_map.values():
+                    ssi_map[index] = ssi_name
             continue
         if mapping is None or all(c is None or str(c).strip() == "" for c in row):
             continue
         values = {name: row[i] if i < len(row) else None for i, name in mapping.items()}
+        for i, ssi_name in ssi_map.items():
+            if i < len(row) and row[i] is not None and str(row[i]).strip() != "":
+                values[ssi_name] = row[i]
         conf = {}
         if confidences:
             conf = {name: confidences[number][i] for i, name in mapping.items()

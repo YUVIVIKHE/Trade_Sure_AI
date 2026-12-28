@@ -160,7 +160,11 @@ def settings(user=Depends(current_user), db: Session = Depends(get_db)):
     rules = reconciliation.active_rules(db)
     db.commit()
     return {"rules": row(rules), "ai_configured": ai.available(),
-            "email_configured": bool(s.smtp_host and s.smtp_from), "max_upload_mb": s.max_upload_mb,
+            "ai_provider": s.ai_provider, "ai_agent_mode": s.ai_agent_mode,
+            "email_mode": s.email_mode,
+            "email_configured": bool(s.smtp_host and s.smtp_from),
+            "imap_configured": bool(s.imap_host and s.imap_username),
+            "max_upload_mb": s.max_upload_mb,
             "ocr_confidence_threshold": s.ocr_confidence_threshold,
             "can_manage_rules": "rules:manage" in permissions_of(db, user),
             "can_reset_data": reset.allowed(user)}

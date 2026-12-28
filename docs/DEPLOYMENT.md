@@ -1,7 +1,7 @@
 # Deployment
 
 `docker-compose.yml` runs a single-host stack: `db`, `redis`, a one-off `migrate` job,
-`api`, `worker` and `web` (nginx, the only published port).
+`api`, `worker`, `beat` (periodic stale-job recovery), and `web` (nginx, the only published port).
 
 ## Configure
 

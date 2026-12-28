@@ -43,7 +43,10 @@ def save_rules(db: Session, user: User, config: dict, note: str) -> RuleSet:
 
 
 def create_batch(db: Session, user: User, name: str, inbound_ids: list[str],
-                 outbound_ids: list[str], key: str | None) -> tuple[Batch, bool]:
+                 outbound_ids: list[str], key: str | None,
+                 matching_mode: str = "STANDARD") -> tuple[Batch, bool]:
+    if matching_mode not in ("STANDARD", "GROUPED"):
+        raise invalid("matching_mode must be STANDARD or GROUPED")
     if key:
         existing = db.scalar(select(Batch).where(Batch.idempotency_key == f"{user.id}:{key}"))
         if existing:
@@ -59,6 +62,7 @@ def create_batch(db: Session, user: User, name: str, inbound_ids: list[str],
     rules = active_rules(db)
     batch = Batch(name=name.strip() or "Reconciliation", rule_version=rules.version,
                   rule_snapshot=rules.config, engine_version=matching.ENGINE_VERSION,
+                  matching_mode=matching_mode,
                   inbound_document_ids=inbound_ids, outbound_document_ids=outbound_ids,
                   idempotency_key=f"{user.id}:{key}" if key else None, created_by=user.id)
     db.add(batch)
@@ -94,6 +98,8 @@ def run(db: Session, batch_id: str) -> None:
         db.rollback()
         return
     batch.status, batch.started_at = "RUNNING", now()
+    batch.attempts = (batch.attempts or 0) + 1
+    batch.progress_pct = 10
     activity.emit(db, batch_id=batch.id, stage="MATCHING", event_type="MATCHING_STARTED",
                   status="RUNNING", message="Deterministic matching started",
                   dedup_key=f"batch:{batch.id}:started", related_type="batch", related_id=batch.id)
@@ -111,7 +117,11 @@ def run(db: Session, batch_id: str) -> None:
             trades.update({t.id: t for t in rows})
             sides[side] = [_record(t) for t in rows]
         rules = RuleConfig.model_validate(batch.rule_snapshot)
-        results = matching.reconcile(sides["inbound"], sides["outbound"], rules)
+        if getattr(batch, "matching_mode", "STANDARD") == "GROUPED":
+            results = matching.reconcile_grouped(sides["inbound"], sides["outbound"], rules)
+        else:
+            results = matching.reconcile(sides["inbound"], sides["outbound"], rules)
+        result_ids_for_intel: list[str] = []
 
         for position, item in enumerate(results):
             bank = trades.get(item.bank.id) if item.bank else None
@@ -132,6 +142,8 @@ def run(db: Session, batch_id: str) -> None:
                 explanation=item.explanation, suggested_action=item.suggested_action,
                 related_trade_ids=item.related_ids)
             db.add(row)
+            db.flush()
+            result_ids_for_intel.append(row.id)
             if bank and broker:
                 activity.emit(db, batch_id=batch.id, stage="OMS_SELECTION",
                               event_type="CANDIDATE_IDENTIFIED", status="DONE",
@@ -162,7 +174,9 @@ def run(db: Session, batch_id: str) -> None:
                               dedup_key=f"batch:{batch.id}:result:{position}:matched",
                               related_type="result", related_id=row.id)
         batch.summary = matching.summarize(results, len(sides["inbound"]), len(sides["outbound"]))
+        batch.summary["matching_mode"] = getattr(batch, "matching_mode", "STANDARD")
         batch.status, batch.completed_at, batch.error = "COMPLETED", now(), None
+        batch.progress_pct = 100
         activity.transition(db, f"batch:{batch.id}:started", "DONE",
                             "Deterministic matching completed")
         activity.emit(db, batch_id=batch.id, stage="RECONCILIATION", event_type="BATCH_COMPLETED",
@@ -170,6 +184,15 @@ def run(db: Session, batch_id: str) -> None:
                       dedup_key=f"batch:{batch.id}:completed", related_type="batch", related_id=batch.id)
         audit.record(db, None, "reconciliation.completed", "batch", batch.id, summary=batch.summary)
         db.commit()
+        # Post-commit enrichment: settlement readiness & explainable risk assessments.
+        from . import risk, settlement
+        for rid in result_ids_for_intel:
+            try:
+                settlement.assess_result(db, rid, persist=True)
+                risk.assess_result(db, rid, persist=True)
+            except Exception as exc:
+                db.rollback()
+                log.warning("post-batch intelligence skipped: %s", type(exc).__name__)
     except Exception as exc:
         db.rollback()
         log.error("reconciliation failed", extra={"fields": {
