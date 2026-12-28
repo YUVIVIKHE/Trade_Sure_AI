@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from 'react'
 import { Route, Routes } from 'react-router-dom'
 import Layout, { NAV } from './components/Layout'
+import LiveActivity from './components/LiveActivity'
 import { errorMessage } from './lib/api'
 import { useAuth } from './lib/auth'
 import { AuditLogs, Brokers, Settings, Users } from './pages/Admin'
@@ -33,6 +34,7 @@ export default function App() {
       <Routes>
         <Route element={<Layout />}>
           <Route index element={guard('/', <Dashboard />)} />
+          <Route path="activity" element={guard('/activity', <LiveActivity />)} />
           <Route path="upload" element={guard('/upload', <Upload />)} />
           <Route path="documents" element={guard('/documents', <Documents />)} />
           <Route path="documents/:id" element={guard('/documents', <DocumentDetail />)} />

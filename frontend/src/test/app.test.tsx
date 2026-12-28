@@ -70,12 +70,11 @@ describe('login', () => {
 })
 
 describe('live activity', () => {
-  it('shows persisted case events and exposes a compact mobile toggle', async () => {
+  it('renders persisted workflow events on the dedicated Live Activity page', async () => {
     get.mockResolvedValue({ items: [{ id: 'e1', case_id: 'case-1', document_id: null, batch_id: null, actor_id: null, actor_name: 'System', stage: 'MATCHING', event_type: 'MATCHING_COMPLETED', status: 'DONE', message: 'Trade TRD001 matched', related_type: 'result', related_id: 'r1', attempt: null, details: {}, at: '2026-12-27T10:00:00Z' }] } as never)
-    const view = show(<LiveActivity />)
-    expect(view.container.querySelector('.lg\\:block')).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: /Live activity/ }))
+    show(<LiveActivity />)
     expect(await screen.findByText('Trade TRD001 matched')).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Live Activity' })).toBeVisible()
     expect(get).toHaveBeenCalledWith('/activity', {})
   })
 })

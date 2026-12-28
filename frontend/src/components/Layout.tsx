@@ -5,10 +5,9 @@ import { useAuth } from '../lib/auth'
 import { words } from '../lib/format'
 import { errorMessage } from '../lib/api'
 import { ICONS } from '../lib/icons'
-import LiveActivity from './LiveActivity'
 
 export const NAV: [string, string, string | null][] = [
-  ['/', 'Dashboard', 'reports:read'], ['/upload', 'Document Upload', 'documents:write'],
+  ['/', 'Dashboard', 'reports:read'], ['/activity', 'Live Activity', null], ['/upload', 'Document Upload', 'documents:write'],
   ['/documents', 'Documents', 'documents:read'], ['/reconciliation', 'Reconciliation', 'exceptions:read'],
   ['/bulk-jobs', 'Bulk Import Jobs', 'exceptions:read'],
   ['/settlement', 'Settlement Validation', 'exceptions:read'],
@@ -26,7 +25,7 @@ export const NAV: [string, string, string | null][] = [
 ]
 
 const GROUPS: [string, string[]][] = [
-  ['Overview', ['/', '/reports', '/intelligence']],
+  ['Overview', ['/', '/activity', '/reports', '/intelligence']],
   ['Data', ['/upload', '/bulk-jobs', '/documents', '/trades']],
   ['Reconcile', ['/reconciliation', '/settlement', '/risk', '/passports', '/exceptions', '/ai', '/knowledge']],
   ['Workflow', ['/tickets', '/emails', '/broker-comms', '/approvals']],
@@ -91,7 +90,7 @@ export default function Layout() {
           </button>
         </div>
       </aside>
-      <main id="main" className="min-w-0 flex-1 p-4 md:p-8"><div className="mx-auto max-w-[1800px]"><div className="mb-4 flex flex-wrap items-center justify-end gap-2">{roleError && <span role="alert" className="text-xs text-red-700">{roleError}</span>}<label htmlFor="active-workspace" className="text-xs font-medium text-slate-500">Active workspace</label><select id="active-workspace" className="input !w-auto max-w-full" value={user?.active_role ?? ''} onChange={async (e) => { setRoleError(''); try { await selectRole(e.target.value); navigate('/') } catch (error) { setRoleError(errorMessage(error)) } }} aria-label="Active workspace">{user?.roles.map((role) => <option key={role.name} value={role.name}>{role.label}</option>)}</select></div><div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_18rem]"><div className="min-w-0"><Outlet /></div><LiveActivity /></div></div></main>
+      <main id="main" className="min-w-0 flex-1 p-4 md:p-8"><div className="mx-auto max-w-[1800px]"><div className="mb-4 flex flex-wrap items-center justify-end gap-2">{roleError && <span role="alert" className="text-xs text-red-700">{roleError}</span>}<label htmlFor="active-workspace" className="text-xs font-medium text-slate-500">Active workspace</label><select id="active-workspace" className="input !w-auto max-w-full" value={user?.active_role ?? ''} onChange={async (e) => { setRoleError(''); try { await selectRole(e.target.value); navigate('/') } catch (error) { setRoleError(errorMessage(error)) } }} aria-label="Active workspace">{user?.roles.map((role) => <option key={role.name} value={role.name}>{role.label}</option>)}</select></div><Outlet /></div></main>
     </div>
   )
 }
