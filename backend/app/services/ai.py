@@ -184,6 +184,9 @@ def call_model(data: dict) -> Investigation:
 def investigate(db: Session, user: User, case_id: str, idempotency_key: str | None = None) -> AiAnalysis:
     case = workflow.get_case(db, case_id)
     run, results = agent_investigation.run_investigation(db, user, case_id, idempotency_key)
+    if run.status in {"FAILED", "CANCELLED", "QUEUED", "RUNNING"}:
+        # Never persist or return an AiAnalysis for an incomplete, failed, or cancelled run.
+        raise AppError(409, "INVESTIGATION_INCOMPLETE", "Investigation has no completed result yet")
     if not results:
         latest = db.scalar(select(AiAnalysis).where(AiAnalysis.case_id == case_id,
             AiAnalysis.output["investigation_id"].as_string() == run.id)
@@ -199,8 +202,7 @@ def investigate(db: Session, user: User, case_id: str, idempotency_key: str | No
                 row.agent_key: agent_investigation.AgentFinding.model_validate(row.result)
                 for row in persisted if row.result
             }
-        if not results or run.status in {"FAILED", "CANCELLED", "QUEUED", "RUNNING"}:
-            # An in-flight, failed, or cancelled run has no new final analysis record.
+        if not results:
             raise AppError(409, "INVESTIGATION_INCOMPLETE", "Investigation has no completed result yet")
     # Reuse the existing analysis record consumed by email drafting and case history.
     # This representation is plainly labeled local and contains no model-generated text.

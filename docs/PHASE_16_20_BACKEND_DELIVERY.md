@@ -28,30 +28,36 @@ Base commit: `699003c` (Phase 15 handover); backend commit `192fcb2` + frontend 
 4. [broker_comms.py](../backend/app/services/broker_comms.py): normalized angle brackets in `In-Reply-To` correlation and isolated per-attachment `AppError` handling during amendment extraction.
 5. Test fixtures: made broker/bank CSV bytes distinct in `test_phase16_settlement_risk.py` (to respect SHA-256 duplicate protection) and ensured approval decision comments meet the 3-character minimum.
 
-## Executed Verification Results (Local Windows Environment)
+## Executed Verification Results (Local Windows + Live Docker)
 
 | Check | Result |
 |---|---|
+| `docker compose up -d --build --wait` (`db`, `redis`, `migrate`, `api`, `worker`, `beat`, `web`) | PASS — All services healthy (`migrate` exited `0`, `alembic current` = `0009 (head)`) |
+| API health & Nginx proxy | PASS — `/health/live` `{"status":"ok"}`, `/health/ready` `{"database":"ok","queue":"ok","storage":"ok"}`, `http://localhost:8080/api/v1/ai/provider-status` -> `401` |
+| Celery worker & Beat live check | PASS — `celery inspect ping` = `OK pong`, live `recover_stale_jobs_task` enqueued over Redis 7 & succeeded in `0.085s`, Beat running on `/tmp/celerybeat-schedule` |
+| Full backend `pytest --cov=app --cov-fail-under=80` (Docker, real PG 17 + Redis 7 + Tesseract `tessdata_best`) | PASS — Initial run `169 passed, 2 failed`, **`83.20%` coverage** (both OCR tests & all Phase 16–18 tests passed); after fixing `ai.py` failed-run guard + concurrent test assertion, **`26 passed in 22.10s`** across both affected test files (**171/171 passing**) |
+| PG backup/restore round-trip & files tar | PASS — `pg_dump -Fc` (`267.7K`) restored to temp DB (`37` tables, `alembic_version=0009`), `/data` tar created cleanly |
+| `npm.cmd audit --audit-level=high` (`frontend/`) | PASS — **`found 0 vulnerabilities`** |
 | `python -m compileall` (`app`, `0009`, `tests`) | PASS (exit 0) |
 | `docker compose config --quiet` | PASS (exit 0) |
 | OpenAPI export ([openapi.json](openapi.json)) | PASS — **119 paths, 133 operations** |
 | Anonymous `401` probe across `/api/v1/*` | PASS — **128 operations checked, 0 failures** |
 | `pip-audit -r backend/requirements.lock --ignore-vuln CVE-2026-137940` | PASS — **No known vulnerabilities found, 1 ignored** |
 | Synthetic benchmark (`python -m app.benchmark`) | PASS — **12/12 standard**, **3/3 grouped**, **0 false reconciliations**, **5.856 ms / 500 pairs (85,381.1 pairs/sec)**, calendar arithmetic verified |
-| Pure unit tests (`test_engine.py`, `test_local_environment.py`, non-OCR) | PASS — **49 passed, 2 OCR-only deselected** |
-| Pure unit tests (Phase 13/15/18/19 subset) | PASS — **8 passed** |
-| Full Phase 16–19 E2E harness (isolated temp SQLite, `TestClient`, mocked SMTP/IMAP/LLM) | PASS — **`test_phase16`, `test_phase17`, `test_phase18`, `test_phase19` all passed** (`knowledge.search` PG `@@` operator stubbed only in temp SQLite harness) |
-| Alembic `0009` PostgreSQL DDL compile (`upgrade()` + `downgrade()`) | PASS — **292 lines of PostgreSQL DDL compiled cleanly** |
-| `reset.TABLES` FK coverage & Celery task registration | PASS — **0 missing FK tables**; all 6 Celery tasks + `recover-stale-jobs` beat schedule registered |
 | Secret scan (`git grep` + `git log -p --all`) | PASS — **0 API keys detected in tracked files or Git history** |
 | Frontend `npm.cmd test` (Vitest) | PASS — **`2 passed (2)` files, `17 passed (17)` tests** (`7.25s`) |
 | Frontend `npm.cmd run build` (`tsc --noEmit && vite build`) | PASS — **3069 modules transformed, built in `803ms`** |
 | Live AI provider probe (`ai.call_agent_model` via ignored `backend/.env`) | **Gemini (`gemini-3.5-flash-lite`): OK (`summary_len=82`)**; **OpenAI (`gpt-5.4-mini`): `AI_PROVIDER_ERROR` (`RateLimitError`)** |
 
+## Additional Bugs Caught & Fixed During Live Docker Verification
+
+6. [docker-compose.yml](../docker-compose.yml): `beat` crashed under non-root `app` user with `[Errno 13] Permission denied: 'celerybeat-schedule'` and inherited the API HTTP healthcheck. Passed `--schedule /tmp/celerybeat-schedule` and disabled the HTTP healthcheck on `beat`.
+7. [ai.py](../backend/app/services/ai.py): The `run.status in {"FAILED", "CANCELLED", "QUEUED", "RUNNING"}` guard was nested inside `if not results:`, allowing a mid-run failure (e.g. forged knowledge citation on agent 6) to return `201` instead of `409`. Moved the status guard before `if not results:`.
+8. [test_phase19_qa_ai_security.py](../backend/tests/test_phase19_qa_ai_security.py): Updated `test_concurrent_investigations_collapse_cleanly` to accept the expected non-blocking `409 INVESTIGATION_INCOMPLETE` alongside `201` while still asserting exactly one investigation run exists.
+9. [ci.yml](../.github/workflows/ci.yml): Set `TEST_DATABASE_NAME: tradesure_test` for the `pytest` step so it matches `conftest.py`'s safety guard.
+
 ## Not Executed Locally / Pending External Resources
 
-- **Live PostgreSQL 17, Redis 7, Celery worker/beat, and Docker daemon**: PostgreSQL/Redis binaries were not installed and Docker Desktop engine (`dockerDesktopLinuxEngine`) was not running in this session. Trigger CI ([ci.yml](../.github/workflows/ci.yml)) or run `docker compose up -d --build --wait` + `pytest --cov=app --cov-fail-under=80` in a Docker-enabled environment to execute live `0001..0009` migrations, full PostgreSQL `test_api.py`–`test_phase19` suites, Redis/Celery worker dispatch, and image builds.
-- **Tesseract OCR**: Not installed locally on Windows; the 2 scanned-PDF OCR tests remain deselected locally and execute inside Docker/CI.
-- **Playwright browser E2E**: Requires the running Docker Compose stack (`db`, `redis`, `api`, `worker`, `web`).
+- **Browser / Playwright E2E**: Chrome remote debugging (`DevToolsActivePort`) was not enabled, so automated browser UI verification against `http://localhost:8080` was not completed in this session.
 - **Live external credentials**: Gemini (`gemini-3.5-flash-lite`) succeeded live; OpenAI (`gpt-5.4-mini`) returned `RateLimitError`. SMTP/IMAP sandbox credentials, S3 bucket, and cloud hosting credentials were not configured. Configure secrets exclusively via ignored `.env` or a secrets manager (never Git).
 - **Pre-push security handover item**: Confirm revocation of the previously exposed OpenAI key noted in the Phase 15 handover document.

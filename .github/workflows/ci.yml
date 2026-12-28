@@ -23,6 +23,7 @@ jobs:
       - run: mkdir -p tessdata && curl -sSfL -o tessdata/eng.traineddata https://github.com/tesseract-ocr/tessdata_best/raw/4.1.0/eng.traineddata
       - run: pip install -r requirements.lock -r requirements-dev.txt
       - run: pytest --cov=app --cov-fail-under=80
+        env: {TEST_DATABASE_NAME: tradesure_test}
       # CVE-2026-137940: Pillow ImageMath crash; ImageMath is not used here and no fix is published
       - run: pip-audit -r requirements.lock --ignore-vuln CVE-2026-137940
   frontend:

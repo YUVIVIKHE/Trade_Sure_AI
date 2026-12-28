@@ -111,7 +111,13 @@ def test_concurrent_investigations_collapse_cleanly(sign_in, db):
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         responses = list(pool.map(run_once, ["conc-1", "conc-2"]))
-    assert all(r.status_code == 201 for r in responses)
+    # One call completes with 201; the overlapping call either replays (201) or reports
+    # in-flight conflict (409 INVESTIGATION_INCOMPLETE) without starting a duplicate run.
+    assert any(r.status_code == 201 for r in responses)
+    assert all(r.status_code in {201, 409} for r in responses)
+    for r in responses:
+        if r.status_code == 409:
+            assert r.json()["error"]["code"] == "INVESTIGATION_INCOMPLETE"
     # Exactly one investigation run exists for the identical evidence snapshot!
     runs = db.scalars(select(InvestigationRun).where(
         InvestigationRun.case_id == detail["id"])).all()

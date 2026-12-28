@@ -81,7 +81,8 @@ services:
       redis: {condition: service_healthy}
   beat:
     <<: *app
-    command: ["celery", "-A", "app.workers.celery_app", "beat", "-l", "info"]
+    command: ["celery", "-A", "app.workers.celery_app", "beat", "-l", "info", "--schedule", "/tmp/celerybeat-schedule"]
+    healthcheck: {disable: true}
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
