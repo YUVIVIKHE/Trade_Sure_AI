@@ -57,7 +57,7 @@ export default function Layout() {
             <Menu className="size-4" aria-hidden />
           </button>
         </div>
-        <nav aria-label="Main" className={`${open ? 'block' : 'hidden'} flex-1 overflow-y-auto px-3 pb-4 lg:block`}>
+        <nav aria-label="Main" className={`${open ? 'block' : 'hidden'} no-scrollbar flex-1 overflow-y-auto px-3 pb-4 lg:block`}>
           {GROUPS.map(([group, paths]) => {
             const items = paths.map((path) => NAV.find(([to]) => to === path)!).filter(([, , p]) => !p || can(p))
             if (!items.length) return null
